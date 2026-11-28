@@ -108,9 +108,12 @@ pub enum Command {
     /// only what changed since the previous one, as a new folder in the same
     /// chain. `--full` starts a new chain.
     Backup {
-        /// Directory to create the backup folder in (default: the export destination).
+        /// Directory to create the backup folder in (default: the configured backup destination).
         #[arg(long)]
         out: Option<std::path::PathBuf>,
+        /// Back up into iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/Saffev`).
+        #[arg(long, conflicts_with = "out")]
+        icloud: bool,
         /// Write a complete copy and start a new chain, even if an incremental
         /// backup is possible.
         #[arg(long)]
@@ -226,11 +229,12 @@ pub async fn dispatch(cli: Cli) -> Result<()> {
         }
         Command::Backup {
             ref out,
+            icloud,
             full,
             print_dir,
         } => {
             let out = out.clone();
-            commands::backup(&cli, out, full, print_dir).await
+            commands::backup(&cli, out, icloud, full, print_dir).await
         }
         Command::Restore {
             ref dir,
@@ -250,5 +254,45 @@ pub async fn dispatch(cli: Cli) -> Result<()> {
         } => commands::run_cmd(&cli, !no_start, require, command.clone()).await,
         Command::Env { ref shell, json } => commands::env_cmd(&cli, shell.clone(), json).await,
         Command::Shell { start: _, no_start } => commands::shell_cmd(&cli, !no_start).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_icloud_flag_parses_and_conflicts_with_out() {
+        let cli = Cli::try_parse_from(["saffev", "backup", "--icloud"]).unwrap();
+        match cli.command {
+            Command::Backup {
+                out,
+                icloud,
+                full,
+                print_dir,
+            } => {
+                assert!(out.is_none());
+                assert!(icloud);
+                assert!(!full);
+                assert!(!print_dir);
+            }
+            other => panic!("expected Command::Backup, got {other:?}"),
+        }
+
+        let cli_full = Cli::try_parse_from(["saffev", "backup", "--icloud", "--full"]).unwrap();
+        assert!(matches!(
+            cli_full.command,
+            Command::Backup {
+                icloud: true,
+                full: true,
+                ..
+            }
+        ));
+
+        let conflict = Cli::try_parse_from(["saffev", "backup", "--icloud", "--out", "/tmp"]);
+        assert!(
+            conflict.is_err(),
+            "--icloud and --out must conflict in CLI parsing"
+        );
     }
 }

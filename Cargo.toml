@@ -34,7 +34,7 @@ sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
 # for the macOS .app build. Pulls in a native event loop + tray widget + (macOS
 # only) a WKWebView for the drop-down panel; all objc unsafe stays inside those
 # crates, so `#![forbid(unsafe_code)]` still holds.
-tray = ["dep:tray-icon", "dep:tao", "dep:wry"]
+tray = ["dep:tray-icon", "dep:tao", "dep:wry", "dep:window-vibrancy"]
 
 [dependencies]
 # --- menu-bar launcher (feature `tray`, optional) ---
@@ -113,6 +113,9 @@ sha3 = "0.10"
 # and never pulls webkit2gtk/WebView2 into those builds.
 [target.'cfg(target_os = "macos")'.dependencies]
 wry = { version = "0.56", optional = true, default-features = false }
+# The panel's frosted-glass backing: an NSVisualEffectView behind the
+# transparent webview (the objc stays inside the crate).
+window-vibrancy = { version = "0.8", optional = true }
 
 [profile.release]
 strip = true

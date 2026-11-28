@@ -1961,43 +1961,29 @@ fn at_risk_view(r: &crate::agents::retention::AtRisk) -> dto::AtRiskView {
 pub async fn agents(State(state): State<StudioState>) -> Json<dto::AgentsOverview> {
     let archived_ids = state.store.archived_ids().await.unwrap_or_default();
     let archived = state.store.archive_stats().await.unwrap_or_default();
-    let last_backup_ts: Option<i64> = state
-        .store
-        .get_setting("last_backup_ts")
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok());
-    let last_backup_dir: Option<String> = state
-        .store
-        .get_setting("last_backup_dir")
-        .await
-        .ok()
-        .flatten();
-    let changed_since_backup =
-        changed_since_backup(&state.store, archived.latest_ts, last_backup_ts).await;
-    let last_check_ts: Option<i64> = state
-        .store
-        .get_setting(crate::backup::KEY_LAST_CHECK_TS)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok());
-    let last_backup_error = state
-        .store
-        .get_setting(crate::backup::KEY_LAST_ERROR)
-        .await
-        .ok()
-        .flatten()
-        .filter(|e| !e.is_empty());
-
     let cfg = state.config.load();
+    let bk = crate::backup::destination_state(&state.store, &cfg).await;
+    let last_backup_ts = bk.last_ts;
+    let last_backup_dir = bk.last_dir;
+    let last_check_ts = bk.last_check_ts;
+    let last_backup_error = bk.last_error;
+    let changed_since_backup = changed_since_backup_with_cursor(
+        &state.store,
+        bk.last_cursor,
+        archived.latest_ts,
+        last_backup_ts,
+    )
+    .await;
+
+    let backup_base = cfg.backup_base();
+    let backup_dir_effective = backup_base.display().to_string();
     let cfg_for_bg = cfg.clone();
     let last_backup_dir_bg = last_backup_dir.clone();
+    let backup_base_bg = backup_base.clone();
     // Run all synchronous filesystem/process work off the async executor in a
     // single blocking task: session listing, tool stats, at-risk calculation,
-    // backup manifest read, Codex availability probe, and DB file stat.
-    let (tools, at_risk, last_manifest, codex_available, db_bytes) =
+    // backup manifest read, iCloud path check, Codex availability probe, and DB stat.
+    let (tools, at_risk, last_manifest, codex_available, db_bytes, backup_is_icloud) =
         tokio::task::spawn_blocking(move || {
             let sessions = crate::agents::all_sessions();
             let tools = crate::agents::tool_stats_with(&sessions, &cfg_for_bg.pricing);
@@ -2014,10 +2000,29 @@ pub async fn agents(State(state): State<StudioState>) -> Json<dto::AgentsOvervie
                 .and_then(|d| crate::backup::read_manifest(std::path::Path::new(d)));
             let codex_available = crate::agents::codex_server::is_available();
             let db_bytes = db_size_bytes(&cfg_for_bg);
-            (tools, at_risk, last_manifest, codex_available, db_bytes)
+            let backup_is_icloud = cfg_for_bg.backup.destination
+                == crate::config::BackupDestination::Icloud
+                || crate::backup::is_icloud_path(&backup_base_bg);
+            (
+                tools,
+                at_risk,
+                last_manifest,
+                codex_available,
+                db_bytes,
+                backup_is_icloud,
+            )
         })
         .await
-        .unwrap_or_else(|_| (Vec::new(), Vec::new(), None, false, 0));
+        .unwrap_or_else(|_| {
+            (
+                Vec::new(),
+                Vec::new(),
+                None,
+                false,
+                0,
+                cfg.backup.destination == crate::config::BackupDestination::Icloud,
+            )
+        });
 
     let total_sessions = tools.iter().map(|t| t.sessions).sum();
     let total_tokens = tools.iter().map(|t| t.tokens).sum();
@@ -2055,6 +2060,9 @@ pub async fn agents(State(state): State<StudioState>) -> Json<dto::AgentsOvervie
                     .map(|t| t + period)
                     .unwrap_or_else(|| time::OffsetDateTime::now_utc().unix_timestamp() * 1000)
             }),
+            backup_destination: cfg.backup.destination.as_str().to_string(),
+            backup_dir_effective,
+            backup_is_icloud,
             enabled: cfg.archive.enabled,
             auto: cfg.archive.auto,
             count: archived.count,
@@ -2080,8 +2088,20 @@ async fn changed_since_backup(
         .ok()
         .flatten()
         .and_then(|v| serde_json::from_str(&v).ok());
+    changed_since_backup_with_cursor(store, last_cursor, archive_latest_ts, last_backup_ts).await
+}
+
+async fn changed_since_backup_with_cursor(
+    store: &crate::store::Store,
+    last_cursor: Option<crate::store::BackupCursor>,
+    archive_latest_ts: Option<i64>,
+    last_backup_ts: Option<i64>,
+) -> bool {
     match (last_cursor, store.backup_cursor().await.ok()) {
         (Some(last), Some(now)) => now != last,
+        (None, Some(now)) if last_backup_ts.is_none() => {
+            archive_latest_ts.is_some() || now != crate::store::BackupCursor::default()
+        }
         _ => match (archive_latest_ts, last_backup_ts) {
             (Some(latest), Some(backup)) => latest > backup,
             (Some(_), None) => true,
@@ -2543,6 +2563,8 @@ pub async fn backup_run(
             let msg = e.to_string();
             let status = if msg.contains("not available") {
                 StatusCode::SERVICE_UNAVAILABLE
+            } else if msg.contains("denied access") {
+                StatusCode::FORBIDDEN
             } else if msg.contains("already running") {
                 StatusCode::CONFLICT
             } else {
@@ -3847,7 +3869,7 @@ pub async fn settings_put(
     }
 
     // backup.* — HOT-RELOADABLE: the backup schedule reads the live config on
-    // every check, so both apply without a restart.
+    // every check, so all apply without a restart.
     if let Some(v) = body.backup_auto {
         persisted.backup.auto = v;
         live.backup.auto = v;
@@ -3855,6 +3877,40 @@ pub async fn settings_put(
     if let Some(h) = body.backup_interval_hours {
         persisted.backup.interval_hours = h;
         live.backup.interval_hours = h;
+    }
+    if let Some(dest) = body.backup_destination {
+        if dest == crate::config::BackupDestination::Icloud {
+            let probe_res = tokio::task::spawn_blocking(move || -> Result<(), (String, String)> {
+                let dir = crate::backup::ensure_icloud_backup_dir()
+                    .map_err(|e| ("bad_backup_destination".into(), e.to_string()))?;
+                // Use a `.nosync` probe so iCloud `bird` ignores the temp file.
+                let probe = dir.join(format!(
+                    ".saffev-write-check-{}.nosync",
+                    uuid::Uuid::new_v4()
+                ));
+                if let Err(e) = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&probe)
+                {
+                    let translated = crate::backup::translate_permission_err(e, &dir);
+                    return Err(("bad_backup_destination".into(), translated.to_string()));
+                }
+                let _ = std::fs::remove_file(&probe);
+                Ok(())
+            })
+            .await
+            .map_err(internal)?;
+            if let Err((code, msg)) = probe_res {
+                return Err(api_err(StatusCode::BAD_REQUEST, &code, &msg));
+            }
+        }
+        persisted.backup.destination = dest;
+        live.backup.destination = dest;
+        audit_ops.push(crate::store::WriteOp::Setting {
+            key: "backup_destination".to_string(),
+            value: dest.as_str().to_string(),
+        });
     }
 
     // export_dir — HOT-RELOADABLE. Validated here rather than at export time:
@@ -4049,6 +4105,7 @@ async fn settings_view_async(cfg: std::sync::Arc<crate::config::Config>) -> dto:
 }
 
 fn settings_view(cfg: &crate::config::Config) -> dto::SettingsView {
+    let icloud = crate::backup::icloud_status();
     dto::SettingsView {
         mode: cfg.mode,
         payload_storage: cfg.payload_storage,
@@ -4075,6 +4132,11 @@ fn settings_view(cfg: &crate::config::Config) -> dto::SettingsView {
         archive_mirror_repos: cfg.archive.mirror_repos,
         backup_auto: cfg.backup.auto,
         backup_interval_hours: cfg.backup.interval_hours,
+        backup_destination: cfg.backup.destination,
+        backup_dir_effective: cfg.backup_base().display().to_string(),
+        icloud_available: icloud.available,
+        icloud_path: icloud.backup_dir.map(|p| p.display().to_string()),
+        icloud_reason: icloud.reason,
         db_bytes: db_size_bytes(cfg),
         export_dir: cfg.export_dir.as_deref().map(|p| p.display().to_string()),
         export_dir_effective: cfg.export_base().display().to_string(),
@@ -4891,5 +4953,155 @@ mod tests {
         let name = safe_audit_transcript_name("cline:../../etc/passwd");
         assert!(!name.contains('/') && !name.contains(".."));
         assert!(name.ends_with(".md"));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn settings_put_backup_destination_icloud_validates_hot_reloads_and_keeps_export_dir() {
+        let _serial = crate::backup::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (state, handle) = test_state(crate::config::Config::default()).await;
+        let data_dir = handle.load().data_dir.clone();
+        let custom_export = data_dir.join("local-exports");
+        std::fs::create_dir_all(&custom_export).unwrap();
+
+        // Set custom export_dir first.
+        let _ = settings_put(
+            State(state.clone()),
+            Json(dto::SettingsUpdate {
+                export_dir: Some(custom_export.display().to_string()),
+                ..Default::default()
+            }),
+        )
+        .await
+        .expect("export_dir set");
+
+        // Point iCloud override at a non-existent root: must be rejected without fabricating it.
+        let missing_icloud = data_dir.join("MissingCloudDocs");
+        let _env = crate::backup::IcloudEnvGuard::set(&missing_icloud);
+        let rejected = settings_put(
+            State(state.clone()),
+            Json(dto::SettingsUpdate {
+                backup_destination: Some(crate::config::BackupDestination::Icloud),
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert!(rejected.is_err(), "missing iCloud root must be rejected");
+        assert!(!missing_icloud.exists(), "must not fabricate missing root");
+        assert_eq!(
+            handle.load().backup.destination,
+            crate::config::BackupDestination::ExportDir
+        );
+
+        // Create the simulated iCloud root: switching to icloud now succeeds,
+        // creates `Saffev`, hot-reloads live config, and preserves `export_dir`.
+        std::fs::create_dir_all(&missing_icloud).unwrap();
+        let resp = settings_put(
+            State(state.clone()),
+            Json(dto::SettingsUpdate {
+                backup_destination: Some(crate::config::BackupDestination::Icloud),
+                ..Default::default()
+            }),
+        )
+        .await
+        .expect("valid iCloud root accepted")
+        .0;
+        let expected_icloud_dir = missing_icloud.join(crate::backup::ICLOUD_SUBFOLDER);
+        assert!(expected_icloud_dir.is_dir());
+        assert_eq!(
+            resp.backup_destination,
+            crate::config::BackupDestination::Icloud
+        );
+        assert_eq!(
+            resp.backup_dir_effective,
+            expected_icloud_dir.display().to_string()
+        );
+        assert!(resp.icloud_available);
+        assert_eq!(
+            resp.icloud_path.as_deref(),
+            Some(expected_icloud_dir.display().to_string().as_str())
+        );
+        assert!(resp.icloud_reason.is_none());
+        assert_eq!(
+            resp.export_dir.as_deref(),
+            Some(custom_export.display().to_string().as_str()),
+            "switching to iCloud must not overwrite export_dir"
+        );
+        assert!(resp.restart_required.is_empty(), "hot-reloadable");
+
+        // Verify exact camelCase JSON wire contract.
+        let json = serde_json::to_value(&resp).unwrap();
+        assert_eq!(json["backupDestination"], "icloud");
+        assert_eq!(
+            json["backupDirEffective"],
+            expected_icloud_dir.display().to_string()
+        );
+        assert_eq!(json["icloudAvailable"], true);
+        assert_eq!(
+            json["icloudPath"],
+            expected_icloud_dir.display().to_string()
+        );
+        assert!(json["icloudReason"].is_null());
+
+        // Add data, verify changed_since_backup_with_cursor for fresh iCloud destination is true,
+        // then run POST /api/backup and verify it writes into `<iCloud>/Saffev/`.
+        state
+            .store
+            .enqueue(crate::store::WriteOp::Request(crate::store::RequestMeta {
+                id: "ic-req-1".into(),
+                ts: 10,
+                source_app: None,
+                source_confidence: crate::store::SourceConfidence::Pid,
+                engine: "ollama".into(),
+                model: None,
+                endpoint: "/api/chat".into(),
+                stream: false,
+                input_tokens: None,
+                input_tokens_src: crate::store::TokenSource::Estimated,
+                latency_ms: None,
+                request_hash: String::new(),
+                req_bytes: None,
+                user_agent: None,
+                content_type: None,
+                temperature: None,
+                top_p: None,
+                max_tokens: None,
+                msg_count: None,
+                has_system: None,
+                tool_count: None,
+            }));
+        state.store.flush().await.unwrap();
+
+        let bk_before = crate::backup::destination_state(&state.store, &handle.load()).await;
+        assert!(
+            changed_since_backup_with_cursor(
+                &state.store,
+                bk_before.last_cursor,
+                None,
+                bk_before.last_ts
+            )
+            .await,
+            "fresh iCloud destination with store data should show changed_since_backup=true"
+        );
+
+        let backed = backup_run(State(state.clone()), None)
+            .await
+            .expect("iCloud backup ok")
+            .0;
+        assert_eq!(backed.kind, "full");
+        assert!(std::path::Path::new(&backed.dir).starts_with(&expected_icloud_dir));
+
+        let bk_after = crate::backup::destination_state(&state.store, &handle.load()).await;
+        assert!(
+            !changed_since_backup_with_cursor(
+                &state.store,
+                bk_after.last_cursor,
+                None,
+                bk_after.last_ts
+            )
+            .await
+        );
     }
 }

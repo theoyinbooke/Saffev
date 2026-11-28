@@ -4,10 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <title>Saffev — local ai studio</title>
+  <title>Saffev — Local AI Studio</title>
 
-  <!-- Transparent, self-hosted brand mark. It is embedded in the binary with
-       the rest of Studio and switches to the brighter brand green in dark UI. -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
   <!-- Self-hosted fonts (woff2 baked into the binary) — no CDN, fully offline. -->
@@ -17,19 +15,15 @@
   <link rel="stylesheet" href="/tokens.css" />
   <!-- Component styles lifted from design/option-a-calm-instrument.html (token-driven). -->
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/brand.css" />
 </head>
 <body>
   <div class="appshell">
     <!-- SIDEBAR -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="mark" aria-hidden="true">
-          <svg viewBox="0 0 512 512" fill="currentColor">
-            <path d="M34 242H52C68 242 78 230 81 214L96 100C102 54 139 24 186 24H326C373 24 410 54 416 100L431 214C434 230 444 242 460 242H478V250H442C414 250 396 268 382 294C368 320 354 336 330 336C306 336 291 315 276 283L246 219C232 188 220 164 196 164C172 164 158 183 144 207C126 238 110 250 82 250H34Z"/>
-            <path d="M34 270H82C110 270 126 258 144 227C158 203 172 192 196 192C220 192 232 216 246 247L276 311C291 343 306 364 330 364C354 364 368 348 382 322C396 296 414 278 442 278H478V270H460C444 270 434 282 431 298L416 412C410 458 373 488 326 488H186C139 488 102 458 96 412L81 298C78 282 68 270 52 270Z"/>
-          </svg>
-        </div>
-        <div class="wm"><span id="wmName">Saffev</span><small id="wmSub">local ai studio</small></div>
+        <div class="mark" aria-hidden="true"></div>
+        <div class="wm"><span id="wmName">Saffev</span><small id="wmSub">Local AI Studio</small></div>
       </div>
 
       <div class="navlabel">Observe</div>
@@ -65,7 +59,7 @@
       <div class="navlabel">Learn</div>
       <nav class="nav" id="navLearn">
         <a data-route="about" href="#/about">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg> About &amp; integrate
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg> About &amp; Integrate
         </a>
       </nav>
 
@@ -78,12 +72,15 @@
     <!-- MAIN -->
     <main class="main" id="main">
       <header class="topbar">
-        <div>
+        <div class="titlewrap" id="titleWrap">
           <h1 id="pageTitle">Live</h1>
-          <div class="sub" id="pageSub">What your apps are doing with local models — right now.</div>
+          <button class="infobtn" id="pageInfoBtn" type="button" aria-label="About this page" aria-expanded="false" aria-controls="pageSub">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6h.01"/></svg>
+          </button>
+          <div class="sub" id="pageSub" role="note">What your apps are doing with local models — right now.</div>
         </div>
         <div class="spacer"></div>
-        <span class="pill" id="enginePill"><span class="dot"></span> <span id="enginePillText">connecting…</span></span>
+        <span class="pill mutedpill" id="enginePill"><span class="dot"></span> <span id="enginePillText">connecting…</span></span>
         <button class="iconbtn alert-bell" id="alertBell" title="Leak alerts" aria-label="Leak alerts" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
           <span class="count" id="alertCount" hidden>0</span>

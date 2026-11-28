@@ -317,20 +317,8 @@ fn spawn_backup_scheduler(state: StudioState) -> tokio::task::JoinHandle<()> {
             if !cfg.backup.auto {
                 continue;
             }
-            let setting = |k: &'static str| {
-                let store = state.store.clone();
-                async move {
-                    store
-                        .get_setting(k)
-                        .await
-                        .ok()
-                        .flatten()
-                        .and_then(|v| v.parse::<i64>().ok())
-                }
-            };
-            let last = setting(crate::backup::KEY_LAST_TS)
-                .await
-                .max(setting(crate::backup::KEY_LAST_CHECK_TS).await);
+            let bk = crate::backup::destination_state(&state.store, &cfg).await;
+            let last = bk.last_ts.max(bk.last_check_ts);
             let now = time::OffsetDateTime::now_utc().unix_timestamp() * 1000;
             if !crate::backup::due(&cfg, last, now) {
                 continue;

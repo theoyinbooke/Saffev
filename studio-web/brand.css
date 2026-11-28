@@ -1,0 +1,9 @@
+/* Shared Studio and menu-bar panel mark. Each surface supplies its own tint. */
+.mark::before {
+  content: "";
+  width: var(--brand-mark-size);
+  height: var(--brand-mark-size);
+  background: currentColor;
+  -webkit-mask: url("/brand-mark.svg") center / contain no-repeat;
+  mask: url("/brand-mark.svg") center / contain no-repeat;
+}

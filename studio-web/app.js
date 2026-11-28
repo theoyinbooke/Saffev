@@ -29,7 +29,7 @@
   /* -------------------------------------------------------------------------
      Brand · single source of truth (mirrors design/brand.json).
      ------------------------------------------------------------------------- */
-  const BRAND = { wordmark: 'Saffev', tagline: 'local ai studio', command: 'saffev' };
+  const BRAND = { wordmark: 'Saffev', tagline: 'Local AI Studio', command: 'saffev' };
 
   /* -------------------------------------------------------------------------
      Token resolution. The Studio is loopback-only and single-user; the
@@ -167,14 +167,15 @@
   function piiRole(kind) { return PII_SECRET_KINDS.includes(kind) ? 'gold' : kind === 'ip_address' ? 'brand' : 'danger'; }
   function piiShort(kind) {
     return {
-      email: 'EMAIL', phone: 'PHONE', credit_card: 'CARD', api_key: 'API-KEY', ip_address: 'IP',
-      private_key: 'PRIV-KEY', jwt: 'JWT', connection_string: 'CONN-STR', ssn: 'SSN', iban: 'IBAN',
-      mac_address: 'MAC', env_assignment: 'ENV-SECRET', crypto_wallet: 'WALLET', custom: 'CUSTOM',
-    }[kind] || String(kind).toUpperCase();
+      email: 'Email', phone: 'Phone', credit_card: 'Card', api_key: 'API key', ip_address: 'IP',
+      private_key: 'Private key', jwt: 'JWT', connection_string: 'Connection string', ssn: 'SSN', iban: 'IBAN',
+      mac_address: 'MAC', env_assignment: 'Env secret', crypto_wallet: 'Wallet', custom: 'Custom',
+    }[kind] || String(kind).replace(/_/g, ' ');
   }
 
   /* SVG icon helpers (token-coloured via currentColor) */
   const ICON = {
+    archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v3H3z"/><path d="M5 10v9h14v-9"/><path d="M10 14h4"/></svg>',
     pulse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3 8 4-16 3 8h6"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
     shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 5 6v5c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z"/></svg>',
@@ -201,7 +202,10 @@
     plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 2v6M15 2v6M7 8h10v3a5 5 0 0 1-10 0V8ZM12 16v6"/></svg>',
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
     sparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M5 12H1M23 12h-4M6.3 6.3 3.5 3.5M20.5 20.5l-2.8-2.8M17.7 6.3l2.8-2.8M3.5 20.5l2.8-2.8"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   };
+  const RECOVERY_KEY_CMD = 'security find-generic-password -s saffev -a db-key -w';
   function piiIcon(kind) {
     return {
       email: ICON.mail, api_key: ICON.key, credit_card: ICON.card, phone: ICON.phone, ip_address: ICON.globe,
@@ -617,7 +621,7 @@
       // Action row: reproduce or copy this exchange.
       body.appendChild(el('div', { class: 'drawer-actions' }, [
         detail.prompt != null ? drawerCopyBtn('Copy as cURL', () => curlFor(base, it.endpoint, detail.prompt)) : null,
-        detail.prompt != null ? drawerCopyBtn('Copy prompt', () => (msgs ? msgs.map((m) => m.role + ': ' + m.content).join('\n\n') : detail.prompt)) : null,
+        detail.prompt != null ? drawerCopyBtn('Copy Prompt', () => (msgs ? msgs.map((m) => m.role + ': ' + m.content).join('\n\n') : detail.prompt)) : null,
         detail.response != null ? drawerCopyBtn('Copy response', () => (resp.text || detail.response)) : null,
       ]));
 
@@ -643,8 +647,8 @@
             el('div', { class: 'msg-body', text: resp.text }),
           ]));
           const rawPre = el('pre', { text: detail.response, hidden: true, style: 'margin-top:10px' });
-          const tog = el('button', { class: 'linkbtn', type: 'button', text: 'show raw' });
-          tog.addEventListener('click', () => { rawPre.hidden = !rawPre.hidden; tog.textContent = rawPre.hidden ? 'show raw' : 'hide raw'; });
+          const tog = el('button', { class: 'linkbtn', type: 'button', text: 'Show Raw' });
+          tog.addEventListener('click', () => { rawPre.hidden = !rawPre.hidden; tog.textContent = rawPre.hidden ? 'Show Raw' : 'hide raw'; });
           rb.appendChild(tog); rb.appendChild(rawPre);
         } else {
           rb.appendChild(el('pre', { text: detail.response }));
@@ -691,6 +695,54 @@
   document.addEventListener('click', (e) => { if (_openDropdown && !(e.target.closest && e.target.closest('.dropdown'))) closeAllDropdowns(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && _openDropdown) closeAllDropdowns(); });
   let _ddSeq = 0;
+
+  // A macOS segmented control (radio group). `items`: [{ value, label, icon?, disabled?, title? }].
+  function segmented(items, value, onChange, opts) {
+    opts = opts || {};
+    let cur = String(value);
+    const wrap = el('div', { class: 'tabbar seg', role: 'radiogroup', 'aria-label': opts.ariaLabel || null });
+    items.forEach((it) => {
+      const val = String(it.value);
+      const on = val === cur;
+      const b = el('button', {
+        class: 'tab' + (on ? ' active' : ''),
+        type: 'button',
+        role: 'radio',
+        'aria-checked': String(on),
+        title: it.title || null,
+        disabled: !!(opts.disabled || it.disabled),
+      });
+      if (it.icon) b.innerHTML = it.icon + '<span>' + esc(it.label) + '</span>';
+      else b.textContent = it.label;
+      b.addEventListener('click', () => {
+        if (b.disabled || val === cur) return;
+        cur = val;
+        $$('.tab', wrap).forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-checked', String(x === b)); });
+        if (onChange) onChange(it.value);
+      });
+      wrap.appendChild(b);
+    });
+    return wrap;
+  }
+  // First-message titles often start with pasted markup, fences or headings.
+  // Show the words a person would recognise.
+  function tidyTitle(t) {
+    let x = String(t || '');
+    x = x.replace(/<[^>]{1,80}>/g, ' ').replace(/```[a-z]*/gi, ' ').replace(/^\s*#+\s*/, '').replace(/^\[[^\]]{0,60}:\s*/, '');
+    x = x.replace(/[*_`]{1,3}/g, '').replace(/\s+/g, ' ').trim();
+    return x || 'Untitled session';
+  }
+  // "Today", "Yesterday", or the full date, for day group headers.
+  function dayLabel(ms) {
+    const d = new Date(ms), now = new Date();
+    const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((start(now) - start(d)) / 86400000);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  }
+  const plural = (n, word) => fmtNum(n) + ' ' + word + (n === 1 ? '' : 's');
+  const clockTime = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
   function dropdown(items, value, onChange, opts) {
     opts = opts || {};
@@ -979,18 +1031,22 @@
           el('div', { class: 'stream', id: 'stream' }),
         ]),
       ]);
-      const rail = el('div', { class: 'rail reveal', style: 'animation-delay:.12s' }, [
+      // One Status panel of compact rows (exposure · engine · privacy), so the
+      // side never shows half-empty boxes.
+      const rail = el('div', { class: 'card statuscard reveal', style: 'animation-delay:.12s' }, [
+        el('h3', { text: 'Status' }),
         exposureHeroPlaceholder(),
-        el('div', { class: 'card engine', id: 'liveEngine' }, [el('div', { class: 'state sm', text: 'Loading engine…' })]),
-        el('div', { class: 'card', id: 'livePrivacy' }, [
-          el('div', { class: 'hrow' }, [el('h3', { text: 'Privacy lens' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: 'observe' })]),
+        statusRow('liveEngine', 'muted', ICON.server, 'Looking for an engine…', ''),
+        el('div', { class: 'sgroup', id: 'livePrivacy' }, [
+          el('div', { class: 'sg-h' }, [el('span', { text: 'Privacy' }), el('a', { class: 'sg-link', href: '#/analytics/privacy', text: 'Details' })]),
           el('div', { id: 'livePrivacyBody' }, [el('div', { class: 'state sm', text: 'No findings yet.' })]),
         ]),
       ]);
       view.appendChild(el('section', { class: 'cockpit' }, [streamCard, rail]));
-      // Filled with live values by refresh(); starts as placeholders, never
-      // fake data.
-      view.appendChild(el('div', { id: 'cliMirror' }, [cliBlock(null)]));
+      view.appendChild(el('div', { class: 'live-foot' }, [
+        document.createTextNode('The same status from Terminal: '),
+        el('code', { text: (BRAND.command || 'saffev') + ' status' }),
+      ]));
 
       const myNav = navSeq;
       await this.refresh();
@@ -1117,7 +1173,7 @@
 
       // Primary path: one click, no terminal. Fires a captured request through
       // the proxy so the stream + privacy lens light up immediately.
-      const demoBtn = el('button', { class: 'btn primary auto', html: ICON.bolt + '<span>Send a test prompt</span>' });
+      const demoBtn = el('button', { class: 'btn primary auto', html: ICON.bolt + '<span>Send a Test Prompt</span>' });
       const demoNote = el('div', { class: 'onboard-note', hidden: true });
       demoBtn.addEventListener('click', async () => {
         setBusy(demoBtn, true);
@@ -1164,19 +1220,16 @@
       body.innerHTML = '';
       const kinds = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
       if (kinds.length === 0) {
-        body.appendChild(el('div', { class: 'expnote', html: ICON.check + ' No PII observed in the recent window.' }));
+        body.appendChild(el('div', { class: 'kindnone', html: ICON.check + '<span>No PII in the last ' + (recent.length || 'few') + ' requests</span>' }));
       } else {
-        // Keep the lens compact: show the top 2 kinds; link out for the rest so
-        // the card never grows tall enough to drag the right column down.
-        kinds.slice(0, 2).forEach((k) => {
-          body.appendChild(el('div', { class: 'pii-row' }, [
-            el('div', { class: 'swt ic ' + piiRole(k), html: piiIcon(k) }),
-            el('div', {}, [el('div', { class: 'nm', text: piiLabel(k) }), el('div', { class: 'cf', text: 'observed' })]),
-            el('div', { class: 'ct', text: String(counts[k]) }),
+        // Keep it compact: the top three kinds; Details has the rest.
+        kinds.slice(0, 3).forEach((k) => {
+          body.appendChild(el('div', { class: 'kindrow' }, [
+            el('span', { class: 'kr-l', text: piiLabel(k) }),
+            el('span', { class: 'kr-v', text: String(counts[k]) }),
           ]));
         });
-        const extra = kinds.length - 2;
-        body.appendChild(el('a', { class: 'pii-more', href: '#/analytics/privacy', html: '<span>' + (extra > 0 ? '+' + extra + ' more · view full breakdown' : 'View full breakdown') + '</span>' + ICON.chevR }));
+        if (kinds.length > 3) body.appendChild(el('div', { class: 'kindmore', text: '+' + (kinds.length - 3) + ' more kinds' }));
       }
       body.appendChild(el('div', { class: 'modebar', id: 'liveMaskBar' }));
       this.renderMaskingBar();
@@ -1189,9 +1242,9 @@
       const bar = $('#liveMaskBar');
       if (!bar) return;
       const on = this.masking.enabled;
-      const txt = on
-        ? 'Masking is <b>on</b> · ' + (this.masking.dryRun ? 'dry-run (observing)' : 'live (redacting)')
-        : 'Masking is <b>off</b> · observe only';
+      const txt = '<span class="mb-t">PII masking</span><span class="mb-d">' + (on
+        ? (this.masking.dryRun ? 'Dry run · matches recorded, traffic unchanged' : 'On · PII removed both ways')
+        : 'Off · findings are only recorded') + '</span>';
       const sw = switchBtn(on, 'Toggle PII masking', { title: on ? 'Masking on · click to turn off' : 'Masking off · click to turn on' });
       sw.addEventListener('click', () => this.toggleMasking(!on, sw));
       bar.innerHTML = '';
@@ -1215,45 +1268,23 @@
       // Show the ACTIVE (proxied) engine, not just the first detected one.
       const engines = ev.engines || [];
       const eng = engines.find((e) => e.isActive) || engines[0] || null;
-      card.innerHTML = '';
+      const link = el('a', { class: 'sg-link', href: '#/engines', text: eng ? 'Manage' : 'Engines' });
       if (!eng) {
-        card.appendChild(el('div', { class: 'state sm', text: 'No engine detected.' }));
+        card.replaceWith(statusRow('liveEngine', 'muted', ICON.server, 'No engine running', 'Start Ollama or LM Studio', link));
         return;
       }
       const name = engineDisplayName(eng.engine) || eng.engine;
-      const healthPill = healthToPill(eng.health);
-      card.appendChild(el('div', { class: 'hrow' }, [
-        el('h3', { text: 'Engine' }), el('div', { class: 'spacer' }),
-        el('span', { class: 'pill ' + healthPill.cls, style: 'box-shadow:none', html: '<span class="dot"></span> ' + esc(eng.health) }),
-      ]));
-      card.appendChild(el('div', { class: 'top' }, [
-        el('div', { class: 'logo', html: ICON.server }),
-        el('div', {}, [
-          el('div', { class: 'nm', text: name + (eng.version ? ' ' + eng.version : '') }),
-          el('div', { class: 'st', text: ev.mode + ' · ' + eng.adoptionState }),
-        ]),
-      ]));
-      // Ports + exposure live on the Exposure KPI card and the Engines page;
-      // keep this card compact (engine identity + Manage).
-      card.appendChild(el('div', { class: 'btnrow' }, [
-        el('a', { class: 'btn', href: '#/engines', html: ICON.server + ' Manage' }),
-      ]));
+      const tone = eng.health === 'healthy' ? 'ok' : eng.health === 'starting' ? 'warn' : 'danger';
+      card.replaceWith(statusRow('liveEngine', tone, ICON.server, name + (eng.version ? ' ' + eng.version : ''), eng.health + ' · ' + ev.mode, link));
     },
 
     renderExposureHero(exp) {
       const host = $('#exposureHero');
       if (!host) return;
       const exposed = exp.exposed;
-      const card = el('div', { class: 'card kpi hero' + (exposed ? ' dangerhero' : ''), style: 'animation-delay:.26s' }, [
-        el('div', { class: 'label' }, [el('span', { class: 'ic ' + (exposed ? 'danger' : 'safe'), html: exposed ? ICON.shieldAlert : ICON.shield }), document.createTextNode(' Exposure')]),
-        el('div', { class: 'val' }, [
-          el('span', { class: 'check', html: exposed ? ICON.alert : ICON.check }),
-          document.createTextNode(exposed ? 'Exposed' : 'Localhost only'),
-        ]),
-        el('div', { class: 'meta', text: exp.detail || (exposed ? 'Reachable beyond this device' : 'Bound to 127.0.0.1 · not exposed') }),
-      ]);
-      host.replaceWith(card);
-      card.id = 'exposureHero';
+      host.replaceWith(statusRow('exposureHero', exposed ? 'danger' : 'ok', exposed ? ICON.alert : ICON.check,
+        exposed ? 'Reachable from the network' : 'Localhost only',
+        exp.detail || (exposed ? 'Reachable beyond this device' : 'Bound to 127.0.0.1 · not exposed')));
     },
 
     /* ---- SSE ----
@@ -1361,10 +1392,15 @@
   };
 
   function exposureHeroPlaceholder() {
-    return el('div', { class: 'card kpi hero', id: 'exposureHero', style: 'animation-delay:.26s' }, [
-      el('div', { class: 'label' }, [el('span', { class: 'ic safe', html: ICON.shield }), document.createTextNode(' Exposure')]),
-      el('div', { class: 'val' }, [el('span', { class: 'check', html: ICON.check }), document.createTextNode('Checking…')]),
-      el('div', { class: 'meta', text: 'Reading exposure doctor' }),
+    return statusRow('exposureHero', 'muted', ICON.shield, 'Checking exposure…', '');
+  }
+  // One row of the Live Status panel: a round icon well, a title, one line of
+  // detail and an optional trailing link or control.
+  function statusRow(id, tone, icon, title, detail, trailing) {
+    return el('div', { class: 'srow', id }, [
+      el('span', { class: 'swell ' + tone, html: icon }),
+      el('div', { class: 'srow-main' }, [el('div', { class: 'srow-t', text: title }), detail ? el('div', { class: 'srow-d', text: detail }) : null]),
+      trailing || null,
     ]);
   }
 
@@ -1482,7 +1518,7 @@
       ]);
 
       // pager: row-count + Prev / page indicator / Next
-      const prevBtn = el('button', { class: 'pgbtn', id: 'histPrev', html: ICON.chevL + '<span>Prev</span>' });
+      const prevBtn = el('button', { class: 'pgbtn', id: 'histPrev', html: ICON.chevL + '<span>Previous</span>' });
       prevBtn.addEventListener('click', () => this.goPrev());
       const nextBtn = el('button', { class: 'pgbtn', id: 'histNext', html: '<span>Next</span>' + ICON.chevR });
       nextBtn.addEventListener('click', () => this.goNext());
@@ -1670,9 +1706,9 @@
         const C = window.SaffevCharts;
         const xl = an.xLabels(d);
         const grid = el('section', { class: 'an-grid', style: 'margin-top:16px' });
-        grid.appendChild(anCard('PII findings over time', 'analytics window', C.lineArea({ series: [{ name: 'PII', values: d.series.map((b) => b.pii), color: 'var(--danger)' }], xLabels: xl }), true));
-        grid.appendChild(anCard('Where it appears', 'into vs out of the model', C.donut({ items: [{ label: 'On request (to model)', value: d.piiRequestSide, color: 'var(--danger)' }, { label: 'On response (from model)', value: d.piiResponseSide, color: 'var(--gold)' }], centerLabel: 'findings' })));
-        grid.appendChild(anCard('Masking action', 'observed / dry-run / masked', C.donut({ items: (d.piiByAction || []).map((a) => ({ label: actionLabel(a.name), value: a.count })), centerLabel: 'findings' })));
+        grid.appendChild(anCard('Findings over time', 'In this window', C.columns({ series: [{ name: 'Findings', values: d.series.map((b) => b.pii), color: 'var(--danger-solid)' }], xLabels: xl, tipLabels: an.tipLabels(d), empty: 'No PII found in this window.' }), true));
+        grid.appendChild(anCard('Where it appears', 'Requests vs responses', C.donut({ items: [{ label: 'In requests, sent to the model', value: d.piiRequestSide, color: 'var(--danger-solid)' }, { label: 'In responses, from the model', value: d.piiResponseSide, color: 'var(--c2)' }], centerLabel: 'findings' })));
+        grid.appendChild(anCard('What happened to it', 'Observed, dry run or masked', C.donut({ items: (d.piiByAction || []).map((a) => ({ label: actionLabel(a.name), value: a.count })), centerLabel: 'findings' })));
         view.appendChild(grid);
       }
       updatePiiBadge(s.total);
@@ -1699,15 +1735,21 @@
       el('div', { class: 'hrow' }, [el('h3', { text: title })]),
     ]);
     if (!list.length) { card.appendChild(el('div', { class: 'state sm', text: 'No data yet.' })); return card; }
-    const max = Math.max(1, ...list.map((x) => x.count));
+    const shown = list.slice(0, 8).slice().sort((a, b) => b.count - a.count);
+    const max = Math.max(1, ...shown.map((x) => x.count));
+    const total = list.reduce((a, x) => a + (x.count || 0), 0) || 1;
     const wrap = el('div', { class: 'bk-list' });
-    list.slice(0, 8).forEach((x) => {
+    shown.forEach((x, i) => {
+      const pct = Math.round((x.count / total) * 100);
       wrap.appendChild(el('div', { class: 'bk' }, [
-        el('div', { class: 'nm', text: x.name || 'Unknown' }),
-        el('div', { class: 'bar' }, [el('i', { style: 'width:' + Math.round((x.count / max) * 100) + '%' })]),
-        el('div', { class: 'ct', text: fmtNum(x.count) }),
+        el('div', { class: 'bk-top' }, [
+          el('div', { class: 'nm', text: x.name || 'Unknown' }),
+          el('div', { class: 'ct' }, [el('b', { text: fmtNum(x.count) }), el('span', { text: (pct < 1 ? '<1' : pct) + '%' })]),
+        ]),
+        el('div', { class: 'bar' }, [el('i', { style: 'width:' + Math.max(1.5, (x.count / max) * 100).toFixed(1) + '%;background:' + (i === 0 ? 'var(--c1)' : 'color-mix(in srgb,var(--c1) ' + Math.max(40, 85 - i * 8) + '%,var(--surface))') })]),
       ]));
     });
+    if (list.length > 8) wrap.appendChild(el('div', { class: 'bk-more', text: '+' + (list.length - 8) + ' more' }));
     card.appendChild(wrap);
     return card;
   }
@@ -1775,12 +1817,12 @@
       // Route an app + mode explainer (2-up, balanced).
       const base = 'http://localhost:' + proxyPort;
       const routeCard = el('div', { class: 'card reveal', style: 'animation-delay:.06s' }, [
-        el('div', { class: 'hrow' }, [el('h3', { text: 'Route an app' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: 'no config edits' })]),
+        el('div', { class: 'hrow' }, [el('h3', { text: 'Route an app' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: 'No config edits' })]),
         el('p', { class: 'about-p', style: 'margin-top:6px', text: 'Wrap any command so its LLM calls flow through Saffev:' }),
-        (() => { const b = el('div', { class: 'ports', style: 'margin-top:2px' }); b.innerHTML = '<span class="muted">$</span> ' + esc(BRAND.command) + ' run <span class="arr">‹your app›</span>'; return b; })(),
+        (() => { const b = el('div', { class: 'ports code', style: 'margin-top:2px' }); b.innerHTML = '<span class="muted">$</span> ' + esc(BRAND.command) + ' run <span class="arr">‹your app›</span>'; return b; })(),
         el('p', { class: 'about-p', style: 'margin-top:12px', text: 'Or set the base URL manually:' }),
-        (() => { const b = el('div', { class: 'ports', style: 'margin-top:2px' }); b.innerHTML = '<span class="muted">OpenAI</span> ' + esc(base) + '/v1'; return b; })(),
-        (() => { const b = el('div', { class: 'ports', style: 'margin-top:8px' }); b.innerHTML = '<span class="muted">Ollama</span> ' + esc(base); return b; })(),
+        (() => { const b = el('div', { class: 'ports code', style: 'margin-top:2px' }); b.innerHTML = '<span class="muted">OpenAI</span> ' + esc(base) + '/v1'; return b; })(),
+        (() => { const b = el('div', { class: 'ports code', style: 'margin-top:8px' }); b.innerHTML = '<span class="muted">Ollama</span> ' + esc(base); return b; })(),
       ]);
       const modeCard = el('div', { class: 'card reveal', style: 'animation-delay:.1s' }, [
         el('div', { class: 'hrow' }, [el('h3', { text: 'Mode' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: ev.mode })]),
@@ -1908,7 +1950,7 @@
       }
       const TABS = [
         { key: 'general', label: 'General', icon: ICON.server },
-        { key: 'privacy', label: 'Privacy & data', icon: ICON.shield },
+        { key: 'privacy', label: 'Privacy & Data', icon: ICON.shield },
         { key: 'system', label: 'System', icon: ICON.terminal },
       ];
       const bar = el('div', { class: 'tabbar reveal', role: 'tablist', 'aria-label': 'Settings sections' });
@@ -1970,7 +2012,7 @@
           const ok = await confirmModal({
             title: 'Store raw payloads?',
             body: 'By default Saffev keeps metadata only.\n\nTurning this on records full prompts & responses on this device (still encrypted, on-device). This is an explicit, logged action.',
-            confirmLabel: 'Store payloads', danger: true,
+            confirmLabel: 'Store Payloads', danger: true,
           });
           if (!ok) return;
         }
@@ -2029,7 +2071,7 @@
           const ok = await confirmModal({
             title: 'Turn off dry-run?',
             body: 'With dry-run off, high-confidence PII (email, card, API key, IP, phone) is redacted from requests BEFORE they reach the model, and from responses on the way back \u00b7 including streams, via a bounded holdback that catches spans straddling chunks.\n\nFail-open: any error forwards the original traffic unchanged.',
-            confirmLabel: 'Start redacting', danger: true,
+            confirmLabel: 'Start Redacting', danger: true,
           });
           if (!ok) return;
         }
@@ -2073,7 +2115,7 @@
             const ok = await confirmModal({
               title: 'Block ' + b.l.toLowerCase() + '?',
               body: 'Requests containing ' + b.l.toLowerCase() + ' will be STOPPED and never sent to the model. The calling app gets a clear error explaining why.\n\nThis only takes effect while dry-run is off. Nothing else changes: internal errors still forward normally, so Saffev can never break your traffic by accident.',
-              confirmLabel: 'Block them', danger: true,
+              confirmLabel: 'Block Them', danger: true,
             });
             if (!ok) return;
             next.add(b.k);
@@ -2175,19 +2217,73 @@
             ? 'On · each preserved session is also written as Markdown to .saffev/sessions/ inside the git repository it belongs to, so transcripts live next to the code. Commit them or add .saffev/ to .gitignore · your choice. Redaction (above) applies to these files too.'
             : 'Off · preserved sessions live only in the encrypted archive. Turn on to also write Markdown transcripts into each project repo (.saffev/sessions/).',
         el('div', { class: 'ctl' }, [arMirror])));
-      // Scheduled backups — encrypted copies OUTSIDE the data directory (the
-      // export destination). Incremental: each run copies only what changed.
+      // Scheduled backups — encrypted copies OUTSIDE the data directory (either
+      // the local export destination or macOS iCloud Drive). Incremental: each
+      // run copies only what changed.
+      const isIcloud = s.backupDestination === 'icloud';
+      const hasIcloud = s.icloudPath != null || !!s.icloudAvailable;
+      const backupPath = s.backupDirEffective || s.exportDirEffective || '';
+      const destLabel = isIcloud ? 'iCloud Drive' : 'your local folder';
       const bkAuto = switchBtn(s.backupAuto, 'Toggle automatic backups');
       bkAuto.addEventListener('click', () => this.save(view, { backupAuto: !bkAuto.classList.contains('on') }));
       arCard.appendChild(setRow('Automatic backups',
         s.backupAuto
-          ? 'On · every ' + (s.backupIntervalHours || 24) + ' h Saffev writes a backup to ' + s.exportDirEffective + ' (the export destination). After the first full copy each backup holds only what changed since the previous one; restore any of them with `saffev restore <folder>`.'
-          : 'Off · back up from the menu-bar panel or with `saffev backup`. Turn on to back up on a schedule, incrementally, to the export destination.',
+          ? 'On · every ' + (s.backupIntervalHours || 24) + ' h Saffev writes a backup to ' + backupPath + ' (' + destLabel + '). After the first full copy each backup holds only what changed since the previous one; restore any of them with `saffev restore <folder>`.'
+          : 'Off · back up from the menu-bar panel or with `saffev backup`. Turn on to back up on a schedule, incrementally, to ' + destLabel + '.',
         el('div', { class: 'ctl' }, [bkAuto])));
+      if (hasIcloud) {
+        const destSeg = segmented(
+          [
+            { value: 'export_dir', label: 'Local folder' },
+            {
+              value: 'icloud',
+              label: 'iCloud Drive',
+              icon: ICON.cloud,
+              disabled: !s.icloudAvailable,
+              title: !s.icloudAvailable && s.icloudReason ? s.icloudReason : (s.icloudPath || 'iCloud Drive'),
+            },
+          ],
+          isIcloud ? 'icloud' : 'export_dir',
+          (v) => this.save(view, { backupDestination: v }),
+          { ariaLabel: 'Backup destination' }
+        );
+        const destHint = (!s.icloudAvailable && s.icloudReason)
+          ? ('Active path: ' + backupPath + '. iCloud Drive unavailable: ' + s.icloudReason + '.')
+          : (isIcloud
+            ? ('Active path: ' + backupPath + '. Syncs encrypted snapshots across your Macs via iCloud Drive.')
+            : ('Active path: ' + backupPath + '. Change the local folder under System → Export destination, or switch to iCloud Drive.'));
+        arCard.appendChild(setRow('Backup destination', destHint, el('div', { class: 'ctl' }, [destSeg])));
+      } else {
+        arCard.appendChild(setRow('Backup destination', 'Local folder (configured under System → Export destination).', el('div', { class: 'ctl' }, [el('span', { class: 'kv', text: backupPath })])));
+      }
+      if (isIcloud) {
+        const copyBtn = el('button', {
+          class: 'btn sm',
+          type: 'button',
+          html: ICON.copy + '<span>Copy recovery command</span>',
+          title: RECOVERY_KEY_CMD,
+        });
+        copyBtn.addEventListener('click', async () => {
+          const ok = await copyText(RECOVERY_KEY_CMD);
+          copyBtn.innerHTML = (ok ? ICON.check : ICON.copy) + '<span>' + (ok ? 'Copied' : 'Copy recovery command') + '</span>';
+          if (ok) setTimeout(() => { copyBtn.innerHTML = ICON.copy + '<span>Copy recovery command</span>'; }, 1800);
+        });
+        arCard.appendChild(el('div', { class: 'bk-icloud-note' }, [
+          el('div', { class: 'bk-icloud-head' }, [
+            el('span', { class: 'bk-icloud-ic', html: ICON.lock }),
+            el('div', { class: 'bk-icloud-copy' }, [
+              el('div', { class: 'bk-icloud-t', text: 'Zero-knowledge encryption & recovery key' }),
+              el('div', { class: 'bk-icloud-d', text: 'Backups are SQLCipher-encrypted locally on this Mac before iCloud Drive uploads them. Your decryption key stays in macOS Keychain and is never uploaded to iCloud — keep a copy to restore on another Mac.' }),
+            ]),
+            copyBtn,
+          ]),
+          el('code', { class: 'bk-icloud-cmd', text: RECOVERY_KEY_CMD }),
+        ]));
+      }
       const curHours = s.backupIntervalHours || 24;
       const bkOpts = [
-        { value: '1', label: 'Every hour' },
-        { value: '6', label: 'Every 6 hours' },
+        { value: '1', label: 'Every Hour' },
+        { value: '6', label: 'Every 6 Hours' },
         { value: '24', label: 'Daily' },
         { value: '168', label: 'Weekly' },
       ];
@@ -2218,8 +2314,8 @@
       const expInput = el('input', { class: 'input', type: 'text', placeholder: 'e.g. /media/you/SDCARD', value: s.exportDir || '' });
       expInput.addEventListener('change', () => this.save(view, { exportDir: expInput.value.trim() }));
       const expHint = s.exportDir
-        ? ('Export folders are created here. Currently: ' + s.exportDirEffective + '. Must be mounted and writable · leave blank for your home folder.')
-        : ('Where “Export all” and audit bundles are written. Blank = your home folder (' + s.exportDirEffective + '). Point it at a mounted SD card or USB drive to keep exports off the system disk.');
+        ? ('Used for exports, audit bundles, and (when Backup destination is set to Local folder) backups. Currently: ' + s.exportDirEffective + '. Must be mounted and writable · leave blank for your home folder.')
+        : ('Where “Export all”, audit bundles, and (when Backup destination is set to Local folder) backups are written. Blank = your home folder (' + s.exportDirEffective + '). Point it at a mounted SD card or USB drive to keep exports off the system disk.');
       sysCard.appendChild(setRow('Export destination', expHint, el('div', { class: 'ctl' }, [expInput])));
       panel.appendChild(sysCard);
     },
@@ -2302,14 +2398,14 @@
   }
 
   const About = {
-    title: 'About & integrate',
+    title: 'About & Integrate',
     sub: 'What Saffev is, what it does, and how to point your apps (and AI agents) at it.',
     tab: 'overview',
     version: '', proxyPort: 8088, studioPort: 7100,
     engineName: null, upstreamPort: null,
     TABS: [
       { k: 'overview', l: 'Overview', icon: ICON.eye },
-      { k: 'start', l: 'Quick start', icon: ICON.download },
+      { k: 'start', l: 'Quick Start', icon: ICON.download },
       { k: 'integrate', l: 'Integrate', icon: ICON.sparkles },
     ],
 
@@ -2579,10 +2675,10 @@
     rangeMs: 24 * 60 * 60 * 1000,
     data: null,
     RANGES: [
-      { value: 3600000, label: 'Last hour' },
-      { value: 86400000, label: 'Last 24 hours' },
-      { value: 604800000, label: 'Last 7 days' },
-      { value: 2592000000, label: 'Last 30 days' },
+      { value: 3600000, label: 'Last Hour' },
+      { value: 86400000, label: 'Last 24 Hours' },
+      { value: 604800000, label: 'Last 7 Days' },
+      { value: 2592000000, label: 'Last 30 Days' },
     ],
     TABS: [
       { k: 'overview', l: 'Overview' },
@@ -2619,7 +2715,7 @@
       // Usage-source picker lives on the same row as the Window filter (compact);
       // only shown while the Usage tab is active — renderTab toggles it.
       const srcSel = dropdown(
-        [{ value: 'local', label: 'Local models' }, { value: 'cloud', label: 'Cloud models' }],
+        [{ value: 'local', label: 'Local Models' }, { value: 'cloud', label: 'Cloud Models' }],
         this.usageScope,
         (v) => { if (this.usageScope === v) return; this.usageScope = v; this.renderTab(); },
         { ariaLabel: 'Usage source', align: 'right' }
@@ -2681,12 +2777,25 @@
       ({ overview: this.overview, usage: this.usage, performance: this.performance, explorer: this.explorer }[this.tab] || this.overview).call(this, panel, d);
     },
 
+    // Axis labels in the viewer's own clock: "Nov 28" for days, "2 PM" on the
+    // hour, "2:30 PM" for finer buckets.
     xLabels(d) {
+      const daily = d.bucketMs >= 86400000;
+      const hourly = d.bucketMs >= 3600000;
+      return d.series.map((b) => {
+        const dt = new Date(b.ts);
+        if (daily) return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        return dt.toLocaleTimeString(undefined, hourly ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+      });
+    },
+    // The hover card names the bucket in full: "Fri, Nov 28, 2 PM".
+    tipLabels(d) {
       const daily = d.bucketMs >= 86400000;
       return d.series.map((b) => {
         const dt = new Date(b.ts);
-        const p2 = (n) => String(n).padStart(2, '0');
-        return daily ? dt.toLocaleString(undefined, { month: 'short' }) + ' ' + dt.getDate() : p2(dt.getHours()) + ':' + p2(dt.getMinutes());
+        return daily
+          ? dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+          : dt.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: d.bucketMs >= 3600000 ? undefined : '2-digit' });
       });
     },
 
@@ -2694,29 +2803,42 @@
       const C = window.SaffevCharts;
       const xl = this.xLabels(d);
       // One balanced metric band (design's "metric cells"), even at 5 cells —
-      // no orphan card. mono label · big tabular number · delta · sparkline.
+      // no orphan card. Label · big tabular number · change · a trend only when there is one.
       const kpis = statStrip(5, [
         statCell('Requests', fmtNum(d.totalRequests), deltaNode(d.totalRequests, d.prevTotalRequests, true), C.sparkline(d.series.map((b) => b.requests))),
-        statCell('Tokens', fmtNum(d.totalInputTokens + d.totalOutputTokens), tokenProvenance(d), C.sparkline(d.series.map((b) => b.inputTokens + b.outputTokens), { color: 'var(--gold)' })),
+        statCell('Tokens', fmtNum(d.totalInputTokens + d.totalOutputTokens), tokenProvenance(d), C.sparkline(d.series.map((b) => b.inputTokens + b.outputTokens), { color: 'var(--c2)' })),
         statCell('Latency p50', d.p50LatencyMs != null ? d.p50LatencyMs + '<small>ms</small>' : '·', deltaNode(d.p50LatencyMs, d.prevP50LatencyMs, false), C.sparkline(d.series.map((b) => b.p50LatencyMs || 0))),
-        statCell('PII findings', fmtNum(d.piiFindings), deltaNode(d.piiFindings, d.prevPiiFindings, false), C.sparkline(d.series.map((b) => b.pii), { color: 'var(--danger)' })),
-        statCell('Failed', fmtNum(d.failedRequests || 0), deltaNode(d.failedRequests, d.prevFailedRequests, false), C.sparkline(d.series.map((b) => b.failed || 0), { color: 'var(--danger)' })),
+        statCell('PII findings', fmtNum(d.piiFindings), deltaNode(d.piiFindings, d.prevPiiFindings, false), C.sparkline(d.series.map((b) => b.pii), { color: 'var(--danger-solid)' })),
+        statCell('Failed', fmtNum(d.failedRequests || 0), deltaNode(d.failedRequests, d.prevFailedRequests, false), C.sparkline(d.series.map((b) => b.failed || 0), { color: 'var(--danger-solid)' })),
       ]);
       panel.appendChild(kpis);
-      const cost = el('div', { class: 'card reveal an-cost' }, [
-        el('div', { class: 'label' }, [el('span', { class: 'ic safe', html: ICON.sparkles }), document.createTextNode(' Cloud cost avoided')]),
-        el('div', { class: 'an-cost-val', text: '$' + (d.estCostSavedUsd || 0).toFixed(2) }),
-        el('div', { class: 'meta', text: d.costBasis + ' · ' + fmtNum(d.totalInputTokens + d.totalOutputTokens) + ' tokens on-device' }),
+      // Activity is the hero; beside it, the few facts worth a glance.
+      const busiest = (arr) => (arr && arr.length ? arr.slice().sort((a, b) => b.requests - a.requests)[0] : null);
+      const tm = busiest(d.byModel), ta = busiest(d.byApp);
+      const fact = (k, v, sub) => el('div', { class: 'glance-row' }, [
+        el('span', { class: 'glance-rk', text: k }),
+        el('span', { class: 'glance-rv' }, [el('b', { text: v }), sub ? el('small', { text: sub }) : null]),
       ]);
-      const activity = anCard('Activity', 'requests over time', C.lineArea({ series: [{ name: 'Requests', values: d.series.map((b) => b.requests), color: 'var(--brand)' }], xLabels: xl }));
-      panel.appendChild(el('section', { class: 'an-grid' }, [activity, cost]));
+      const glance = el('div', { class: 'card reveal glance' }, [
+        el('h3', { text: 'At a glance' }),
+        el('div', { class: 'glance-hero' }, [
+          el('span', { class: 'glance-k', text: 'Cloud cost avoided' }),
+          el('span', { class: 'glance-v', text: '$' + (d.estCostSavedUsd || 0).toFixed(2) }),
+          el('span', { class: 'glance-s', text: fmtNum(d.totalInputTokens + d.totalOutputTokens) + ' tokens stayed on this device · ' + d.costBasis }),
+        ]),
+        fact('Busiest model', tm ? tm.name : 'None yet', tm ? plural(tm.requests, 'request') : ''),
+        fact('Busiest app', ta ? ta.name : 'None yet', ta ? plural(ta.requests, 'request') : ''),
+        fact('In use', plural(d.activeApps, 'app') + ' · ' + plural(d.activeModels, 'model')),
+      ]);
+      const activity = anCard('Activity', 'Requests', C.columns({ series: [{ name: 'Requests', values: d.series.map((b) => b.requests), color: 'var(--c1)' }], xLabels: xl, tipLabels: this.tipLabels(d), height: 240, empty: 'No requests in this window yet.' }));
+      panel.appendChild(el('section', { class: 'an-split' }, [activity, glance]));
       // Failures over time · only worth a chart when there are any.
       if ((d.failedRequests || 0) > 0) {
-        panel.appendChild(anCard('Failures over time', 'errors + HTTP ≥ 400', C.lineArea({ series: [{ name: 'Failed', values: d.series.map((b) => b.failed || 0), color: 'var(--danger)' }], xLabels: xl }), true));
+        panel.appendChild(anCard('Failures', 'Errors and HTTP 4xx or 5xx', C.columns({ series: [{ name: 'Failed', values: d.series.map((b) => b.failed || 0), color: 'var(--danger-solid)' }], xLabels: xl, tipLabels: this.tipLabels(d), height: 150 }), true));
       }
       panel.appendChild(this.insightsCard(d));
       // Coverage footer: what this window actually spans.
-      panel.appendChild(el('div', { class: 'an-asof', text: fmtNum(d.activeApps) + ' apps · ' + fmtNum(d.activeModels) + ' models · as of ' + new Date(d.generatedTs).toLocaleString() }));
+      panel.appendChild(el('div', { class: 'an-asof', text: 'Updated ' + new Date(d.generatedTs).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) }));
     },
 
     insightsCard(d) {
@@ -2730,7 +2852,7 @@
           el('div', {}, [el('div', { class: 'insight-t', text: i.title }), el('div', { class: 'insight-d', text: i.detail })]),
         ]));
       });
-      return anCard('Insights', 'auto-generated', list, true);
+      return anCard('Insights', 'Worked out on this device', list, true);
     },
 
     usage(panel, d) {
@@ -2746,15 +2868,15 @@
       const C = window.SaffevCharts;
       const xl = this.xLabels(d);
       const grid = el('section', { class: 'an-grid' });
-      grid.appendChild(anCard('Tokens over time', 'input vs output', C.lineArea({ series: [
-        { name: 'Input', values: d.series.map((b) => b.inputTokens), color: 'var(--brand)' },
-        { name: 'Output', values: d.series.map((b) => b.outputTokens), color: 'var(--gold)' },
-      ], xLabels: xl }), true));
-      grid.appendChild(anCard('By model', 'requests', C.hbars({ items: d.byModel.map((m) => ({ label: m.name, value: m.requests, suffix: ' req' })) })));
-      grid.appendChild(anCard('By app', 'requests', C.hbars({ items: d.byApp.map((a) => ({ label: a.name, value: a.requests, suffix: ' req' })) })));
-      grid.appendChild(anCard('By endpoint', 'share', C.donut({ items: d.byEndpoint.map((e) => ({ label: e.name, value: e.requests })), centerLabel: 'requests' })));
-      grid.appendChild(anCard('Prompt size', 'input tokens / request', C.histogram({ bins: d.inputTokenHistogram, color: 'var(--brand)' })));
-      grid.appendChild(anCard('Busiest hours', 'local time', C.heatmap({ cells: d.heatmap }), true));
+      grid.appendChild(anCard('Tokens', 'Input and output', C.columns({ series: [
+        { name: 'Input', values: d.series.map((b) => b.inputTokens), color: 'var(--c1)' },
+        { name: 'Output', values: d.series.map((b) => b.outputTokens), color: 'var(--c2)' },
+      ], xLabels: xl, tipLabels: this.tipLabels(d) }), true));
+      grid.appendChild(anCard('By model', 'Requests', C.hbars({ items: d.byModel.map((m) => ({ label: m.name, value: m.requests })) })));
+      grid.appendChild(anCard('By app', 'Requests', C.hbars({ items: d.byApp.map((a) => ({ label: a.name, value: a.requests, color: 'var(--c4)' })) })));
+      grid.appendChild(anCard('By endpoint', 'Share of requests', C.donut({ items: d.byEndpoint.map((e) => ({ label: e.name, value: e.requests })), centerLabel: 'requests' })));
+      grid.appendChild(anCard('Prompt size', 'Input tokens per request', C.histogram({ bins: d.inputTokenHistogram, color: 'var(--c3)' })));
+      grid.appendChild(anCard('Busiest hours', 'Local time', C.heatmap({ cells: d.heatmap }), true));
       panel.appendChild(grid);
     },
 
@@ -2769,12 +2891,12 @@
         statCell('avg TTFT', ms(d.avgTtftMs), 'time to first token'),
       ]));
       const grid = el('section', { class: 'an-grid' });
-      grid.appendChild(anCard('Latency p50 over time', 'ms', C.lineArea({ series: [{ name: 'p50', values: d.series.map((b) => b.p50LatencyMs), color: 'var(--brand)' }], xLabels: xl }), true));
-      grid.appendChild(anCard('Throughput by model', 'decode tokens/sec', C.hbars({ items: d.byModel.filter((m) => m.tokensPerSec != null).map((m) => ({ label: m.name, value: m.tokensPerSec, suffix: ' tok/s' })), fmt: (v) => v.toFixed(0) })));
-      grid.appendChild(anCard('Time to first token', 'distribution', C.histogram({ bins: d.ttftHistogram, unit: 'ms', color: 'var(--brand)' })));
-      grid.appendChild(anCard('Latency vs output', 'does length explain slowness?', C.scatter({ points: d.latencyVsOutput, xLabel: 'output tokens', yLabel: 'latency ms' }), true));
-      const frColors = { stop: 'var(--safe)', length: 'var(--brand)', unknown: 'var(--text-3)', error: 'var(--danger)' };
-      grid.appendChild(anCard('Finish reasons', 'why responses ended', C.hbars({ items: d.finishReasons.map((f) => ({ label: f.name, value: f.count, suffix: ' resp', color: frColors[f.name] || 'var(--gold)' })) }), true));
+      grid.appendChild(anCard('Median latency', 'Milliseconds', C.lineArea({ series: [{ name: 'Median', values: d.series.map((b) => b.p50LatencyMs), color: 'var(--c1)' }], xLabels: xl, tipLabels: this.tipLabels(d), unit: ' ms' }), true));
+      grid.appendChild(anCard('Speed by model', 'Tokens per second', C.hbars({ items: d.byModel.filter((m) => m.tokensPerSec != null).map((m) => ({ label: m.name, value: m.tokensPerSec, suffix: ' tok/s' })), fmt: (v) => v.toFixed(0) })));
+      grid.appendChild(anCard('Time to first token', 'How many exchanges, by wait', C.histogram({ bins: d.ttftHistogram, unit: ' ms', color: 'var(--c4)', name: 'Exchanges' })));
+      grid.appendChild(anCard('Latency vs length', 'Do longer answers explain slow ones?', C.scatter({ points: d.latencyVsOutput, xLabel: 'output tokens', yLabel: 'latency ms' }), true));
+      const frColors = { stop: 'var(--c1)', length: 'var(--c2)', unknown: 'var(--c6)', error: 'var(--danger-solid)' };
+      grid.appendChild(anCard('Finish reasons', 'Why responses ended', C.hbars({ items: d.finishReasons.map((f) => ({ label: f.name, value: f.count, suffix: ' resp', color: frColors[f.name] || 'var(--c3)' })) }), true));
       panel.appendChild(grid);
       const wrap = el('div', { class: 'ttable', style: '--gtc:' + gtcFor(HIST_COLS) }, [reqHead(HIST_COLS), (() => {
         const b = el('div', { class: 'list', style: 'max-height:none' });
@@ -2782,7 +2904,7 @@
         else d.slowest.forEach((it) => b.appendChild(reqRow(it, { columns: HIST_COLS })));
         return b;
       })()]);
-      panel.appendChild(anCard('Slowest exchanges', 'click a row for detail', wrap, true));
+      panel.appendChild(anCard('Slowest exchanges', 'Select a row for detail', wrap, true));
     },
 
     explorer(panel, d) {
@@ -2924,36 +3046,31 @@
       const C = window.SaffevCharts;
       const coverage = d.requestsInWindow > 0 ? Math.round((d.judgedInWindow / d.requestsInWindow) * 100) : 0;
       const kpis = statStrip(4, [
-        statCell('Flagged', fmtNum(d.totalFlagged), 'safety guard', C.sparkline(d.series.map((b) => b.flagged), { color: 'var(--danger)' })),
-        statCell('Judged', fmtNum(d.judgedInWindow), coverage + '% of ' + fmtNum(d.requestsInWindow) + ' requests', C.sparkline(d.series.map((b) => b.good + b.weak), { color: 'var(--brand)' })),
+        statCell('Flagged', fmtNum(d.totalFlagged), 'by the safety guard', C.sparkline(d.series.map((b) => b.flagged), { color: 'var(--danger-solid)' })),
+        statCell('Judged', fmtNum(d.judgedInWindow), coverage + '% of ' + fmtNum(d.requestsInWindow) + ' requests', C.sparkline(d.series.map((b) => b.good + b.weak))),
         statCell('Quality judge', d.qualityEnabled ? 'On' : 'Off', 'sampling ' + Math.round((d.sampleRate || 0) * 100) + '%'),
         statCell('Judge load', fmtNum(d.judgeInflight), 'in-flight · ' + fmtNum(d.judgeDropped) + ' shed'),
       ]);
       body.appendChild(kpis);
 
       // Safety flags over time · only meaningful once there are flags.
-      const daily = range >= 7 * 86400000;
-      const p2 = (n) => String(n).padStart(2, '0');
-      const xl = d.series.map((b) => {
-        const dt = new Date(b.ts);
-        return daily
-          ? dt.toLocaleString(undefined, { month: 'short' }) + ' ' + dt.getDate()
-          : p2(dt.getHours()) + ':' + p2(dt.getMinutes());
-      });
+      const qd = { series: d.series, bucketMs: range >= 7 * 86400000 ? 86400000 : 3600000 };
+      const xl = Analytics.xLabels(qd);
+      const tl = Analytics.tipLabels(qd);
       if (d.totalFlagged > 0) {
         body.appendChild(el('div', { class: 'card reveal', style: 'animation-delay:.06s' }, [
           el('div', { class: 'hrow' }, [el('h3', { text: 'Safety flags over time' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: 'safety' })]),
-          C.lineArea({ series: [{ name: 'Flagged', values: d.series.map((b) => b.flagged), color: 'var(--danger)' }], xLabels: xl }),
+          C.columns({ series: [{ name: 'Flagged', values: d.series.map((b) => b.flagged), color: 'var(--danger-solid)' }], xLabels: xl, tipLabels: tl }),
         ]));
       }
       // Quality good/weak over time · only once the judge has scored anything.
       if (d.totalJudged > 0) {
         body.appendChild(el('div', { class: 'card reveal', style: 'animation-delay:.08s' }, [
           el('div', { class: 'hrow' }, [el('h3', { text: 'Quality over time' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: 'judge' })]),
-          C.lineArea({ series: [
-            { name: 'Good', values: d.series.map((b) => b.good), color: 'var(--safe)' },
-            { name: 'Weak', values: d.series.map((b) => b.weak), color: 'var(--gold)' },
-          ], xLabels: xl }),
+          C.columns({ series: [
+            { name: 'Good', values: d.series.map((b) => b.good), color: 'var(--c1)' },
+            { name: 'Weak', values: d.series.map((b) => b.weak), color: 'var(--c2)' },
+          ], xLabels: xl, tipLabels: tl }),
         ]));
       }
 
@@ -2961,7 +3078,7 @@
         el('div', { class: 'hrow' }, [el('h3', { text: 'Flagged by category' }), el('div', { class: 'spacer' }), el('span', { class: 'tag', text: 'safety' })]),
       ]);
       if (!d.byCategory || !d.byCategory.length) catCard.appendChild(el('div', { class: 'expnote', html: ICON.check + ' No safety flags in this window.' }));
-      else catCard.appendChild(C.hbars({ items: d.byCategory.map((c) => ({ label: safetyLabel(c.name), value: c.count, suffix: ' flag', color: 'var(--danger)' })) }));
+      else catCard.appendChild(C.hbars({ items: d.byCategory.map((c) => ({ label: safetyLabel(c.name), value: c.count, color: 'var(--danger-solid)' })) }));
       body.appendChild(catCard);
 
       if (d.evalByMetric && d.evalByMetric.length) {
@@ -3055,10 +3172,10 @@
     // Usage moved to Analytics › Usage (Cloud models) — one usage screen, two sources.
     TABS: [{ k: 'overview', l: 'Overview' }, { k: 'sessions', l: 'Sessions' }, { k: 'privacy', l: 'Privacy' }],
     RANGES: [
-      { value: 0, label: 'All time' },
-      { value: 7 * 86400000, label: 'Last 7 days' },
-      { value: 30 * 86400000, label: 'Last 30 days' },
-      { value: 90 * 86400000, label: 'Last 90 days' },
+      { value: 0, label: 'All Time' },
+      { value: 7 * 86400000, label: 'Last 7 Days' },
+      { value: 30 * 86400000, label: 'Last 30 Days' },
+      { value: 90 * 86400000, label: 'Last 90 Days' },
     ],
     _tools: [],
 
@@ -3077,7 +3194,7 @@
         b.addEventListener('click', () => { if (this.tab !== t.k) { this.tab = t.k; this.renderTab(); } });
         tabs.appendChild(b);
       });
-      view.appendChild(el('div', { class: 'an-head reveal' }, [tabs]));
+      view.appendChild(el('div', { class: 'an-head reveal' }, [tabs, el('div', { class: 'spacer' }), el('div', { class: 'an-head-right', id: 'agentHeadRight' })]));
       const panel = el('div', { class: 'an-panel', id: 'agentPanel' });
       panel.appendChild(loadingState('Reading coding-agent history…'));
       view.appendChild(panel);
@@ -3107,6 +3224,8 @@
       // render() calls back here and draws whichever tab is active by then.
       if (!this._overview) return;
       panel.innerHTML = '';
+      const right = $('#agentHeadRight');
+      if (right) right.innerHTML = '';
       if (this.tab === 'privacy') return this.privacyTab(panel);
       if (this.tab === 'sessions') return this.sessionsTab(panel);
       return this.overviewTab(panel);
@@ -3141,7 +3260,7 @@
       const MAG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>';
       const search = el('input', { class: 'sf-input', type: 'search', placeholder: 'Search inside conversations, titles, projects…', value: this.q });
       search.addEventListener('input', () => { clearTimeout(this._searchTimer); this._searchTimer = setTimeout(() => { this.q = search.value.trim(); this.reloadSessions(); }, 250); });
-      const scopes = [{ value: '', label: 'All sources' }].concat((this._present || []).map((t) => ({ value: t.tool, label: t.label })));
+      const scopes = [{ value: '', label: 'All Sources' }].concat((this._present || []).map((t) => ({ value: t.tool, label: t.label })));
       const seg = dropdown(scopes, this.tool, (v) => { if (this.tool === v) return; this.tool = v; this.reloadSessions(); }, { ariaLabel: 'Filter by source' });
       panel.appendChild(el('div', { class: 'filterbar reveal' }, [
         el('div', { class: 'searchfield' }, [el('span', { class: 'sf-ic', html: MAG }), search]),
@@ -3190,9 +3309,8 @@
       }
 
       const range = dropdown(this.RANGES, this.rangeMs, (v) => { this.rangeMs = parseInt(v, 10); this.renderTab(); }, { ariaLabel: 'Time range', align: 'right' });
-      panel.appendChild(el('div', { class: 'an-head reveal' }, [
-        el('div', { class: 'spacer' }), el('span', { class: 'an-range-lbl', text: 'Window' }), range,
-      ]));
+      const right = $('#agentHeadRight');
+      if (right) { right.innerHTML = ''; right.appendChild(range); }
 
       panel.appendChild(statStrip(4, [
         statCell('You shared', fmtNum(d.highSignalUserSide), 'secrets you pasted in'),
@@ -3215,10 +3333,9 @@
       // over-matches on code is marked inline so the bar length never reads as
       // "you leaked this many secrets".
       const kindCard = breakdownCard('What was found', d.byKind);
-      d.byKind.slice(0, 8).forEach((k, i) => {
-        if (!k.noisy) return;
-        const nm = kindCard.querySelectorAll('.bk .nm')[i];
-        if (nm) nm.appendChild(el('span', { class: 'hitbadge', style: 'margin-left:8px', title: 'Pattern-only match. Version numbers, ports and ids in source code often look like these.', text: 'low conf' }));
+      const noisy = new Set(d.byKind.filter((k) => k.noisy).map((k) => k.name || 'Unknown'));
+      kindCard.querySelectorAll('.bk .nm').forEach((nm) => {
+        if (noisy.has(nm.textContent)) nm.appendChild(el('span', { class: 'hitbadge', title: 'Pattern-only match. Version numbers, ports and ids in source code often look like these.', text: 'Low confidence' }));
       });
       panel.appendChild(el('section', { class: 'body', style: 'margin-top:0' }, [
         kindCard,
@@ -3239,8 +3356,8 @@
       d.topSessions.forEach((s) => {
         const row = el('div', { class: 'trow', tabindex: '0' }, [
           el('div', { class: 'tcell' }, [toolBadge(s.tool, s.label)]),
-          el('div', { class: 'tcell' }, [el('span', { class: 'nm', title: s.project || '', text: s.title || 'Untitled session' })]),
-          el('div', { class: 'tcell' }, [el('span', { class: 'cell-model', text: s.kinds.join(' · ') || '·' })]),
+          el('div', { class: 'tcell' }, [el('span', { class: 'nm', title: s.project || '', text: tidyTitle(s.title) })]),
+          el('div', { class: 'tcell' }, [el('span', { class: 'cell-endpoint', text: s.kinds.join(', ') || '·' })]),
           el('div', { class: 'tcell r num', text: fmtNum(s.userSide) }),
           el('div', { class: 'tcell r num', text: fmtNum(s.findings) }),
         ]);
@@ -3450,30 +3567,40 @@
       const soon = risks.reduce((a, r) => a + (r.expiringSoon || 0), 0);
       const atrisk = overdue + soon;
       const wrap = el('div', { class: 'card reveal preserve' + (atrisk > 0 && !arch.enabled ? ' preserve-warn' : '') });
+      const isIcloud = arch.backupIsIcloud || arch.backupDestination === 'icloud';
+      const textChildren = [
+        el('span', { class: 'preserve-title', text: 'Preservation' }),
+      ];
+      if (isIcloud) {
+        textChildren.push(el('a', {
+          class: 'backup-badge icloud',
+          href: '#/settings/privacy/preservation',
+          title: 'Encrypted backups → ' + (arch.backupDirEffective || 'iCloud Drive') + ' (click to configure)',
+          html: ICON.cloud + '<span>iCloud Drive</span>',
+        }));
+      }
+      // One compact line; the full sentence lives in the tooltip.
+      textChildren.push(el('span', { class: 'preserve-sub', text: this.preserveMsg(atrisk, overdue, soon, arch), title: this.preserveTitle(atrisk, overdue, soon, arch) }));
       wrap.appendChild(el('div', { class: 'preserve-left' }, [
         el('span', { class: 'preserve-ic', html: ICON.shield || ICON.eye }),
-        el('div', { class: 'preserve-text' }, [
-          el('span', { class: 'preserve-title', text: 'Preservation' }),
-          // One compact line; the full sentence lives in the tooltip.
-          el('span', { class: 'preserve-sub', text: this.preserveMsg(atrisk, overdue, soon, arch), title: this.preserveTitle(atrisk, overdue, soon, arch) }),
-        ]),
+        el('div', { class: 'preserve-text' }, textChildren),
       ]));
       // One primary action; the occasional ones (Export all / Audit bundle)
       // fold into a More menu so the banner never reads as a toolbar.
       const actions = el('div', { class: 'preserve-actions' });
       if (arch.enabled) {
         actions.appendChild(el('span', { class: 'integrity-chip', id: 'integrityLine', text: 'checking…', title: 'Checking that preserved sessions still match what was recorded when they were kept…' }));
-        const btn = el('button', { class: 'btn sm brand', type: 'button', id: 'archiveNowBtn', text: 'Archive now' });
+        const btn = el('button', { class: 'btn sm brand', type: 'button', id: 'archiveNowBtn', text: 'Archive Now' });
         btn.addEventListener('click', () => this.archiveNow(btn));
         actions.appendChild(btn);
         actions.appendChild(this.moreMenu([
-          { label: 'Export all', title: 'Write every preserved session as Markdown to your export folder', onPick: (t) => this.exportAll(t) },
-          { label: 'Audit bundle', title: 'Write a folder containing the transcripts, the integrity chain, and how to check it', onPick: (t) => this.auditBundle(t) },
+          { label: 'Export All', title: 'Write every preserved session as Markdown to your export folder', onPick: (t) => this.exportAll(t) },
+          { label: 'Audit Bundle', title: 'Write a folder containing the transcripts, the integrity chain, and how to check it', onPick: (t) => this.auditBundle(t) },
         ]));
         this.loadIntegrity();
       } else {
-        actions.appendChild(el('a', { class: 'btn sm brand', href: '#/settings/privacy/preservation', text: 'Turn on Preservation' }));
-        const exp = el('button', { class: 'btn ghost sm', type: 'button', text: 'Export all' });
+        actions.appendChild(el('a', { class: 'btn sm brand', href: '#/settings/privacy/preservation', text: 'Turn On Preservation' }));
+        const exp = el('button', { class: 'btn ghost sm', type: 'button', text: 'Export All' });
         exp.addEventListener('click', () => this.exportAll(exp));
         actions.appendChild(exp);
       }
@@ -3579,6 +3706,10 @@
       parts.push(arch.enabled
         ? fmtNum(arch.count) + ' sessions are preserved here (' + fmtBytes(arch.bytes) + (arch.dbBytes ? ' · database on disk ' + fmtBytes(arch.dbBytes) : '') + ') and stay even if the tools delete theirs.'
         : 'Nothing is backed up yet. Turn on Preservation to keep a durable, on-device copy.');
+      if (arch.backupDirEffective) {
+        const destKind = (arch.backupIsIcloud || arch.backupDestination === 'icloud') ? 'iCloud Drive (encrypted locally)' : 'local folder';
+        parts.push('Backups → ' + arch.backupDirEffective + ' (' + destKind + ').');
+      }
       return parts.join(' ');
     },
 
@@ -3861,15 +3992,15 @@
     sub: 'Everything AI touched on this machine, in order · proxied calls and coding sessions together.',
     q: '', kind: '', rangeMs: 0,
     RANGES: [
-      { value: 0, label: 'All time' },
-      { value: 86400000, label: 'Last 24 hours' },
-      { value: 7 * 86400000, label: 'Last 7 days' },
-      { value: 30 * 86400000, label: 'Last 30 days' },
+      { value: 0, label: 'All Time' },
+      { value: 86400000, label: 'Last 24 Hours' },
+      { value: 7 * 86400000, label: 'Last 7 Days' },
+      { value: 30 * 86400000, label: 'Last 30 Days' },
     ],
     SCOPES: [
       { value: '', label: 'Everything' },
-      { value: 'proxy', label: 'Proxied calls' },
-      { value: 'agent', label: 'Coding sessions' },
+      { value: 'proxy', label: 'Proxied Calls' },
+      { value: 'agent', label: 'Coding Sessions' },
     ],
 
     async render(view) {
@@ -3879,7 +4010,8 @@
       search.addEventListener('input', () => { clearTimeout(this._searchTimer); this._searchTimer = setTimeout(() => { this.q = search.value.trim(); this.reload(); }, 250); });
       view.appendChild(el('div', { class: 'filterbar reveal' }, [
         el('div', { class: 'searchfield' }, [el('span', { class: 'sf-ic', html: MAG }), search]),
-        dropdown(this.SCOPES, this.kind, (v) => { if (this.kind === v) return; this.kind = v; this.reload(); }, { ariaLabel: 'Filter by source' }),
+        segmented(this.SCOPES, this.kind, (v) => { if (this.kind === v) return; this.kind = v; this.reload(); }, { ariaLabel: 'Show' }),
+        el('div', { class: 'spacer' }),
         dropdown(this.RANGES, this.rangeMs, (v) => { this.rangeMs = parseInt(v, 10); this.reload(); }, { ariaLabel: 'Time range', align: 'right' }),
       ]));
       view.appendChild(el('div', { class: 'searchnote reveal', id: 'tlNote' }));
@@ -3897,7 +4029,7 @@
       { label: 'What', w: 'minmax(260px,2.6fr)' },
       { label: 'Model', w: 'minmax(130px,1.1fr)' },
       { label: 'Tokens', w: 'minmax(90px,.8fr)', r: true },
-      { label: 'When', w: 'minmax(120px,1fr)', r: true },
+      { label: 'Time', w: 'minmax(90px,.8fr)', r: true },
     ],
     gtc() { return this.COLS.map((c) => c.w).join(' '); },
 
@@ -3938,7 +4070,13 @@
         list.appendChild(el('div', { class: 'state sm', style: 'padding:28px', text: this.q ? 'Nothing matches.' : 'Nothing recorded yet.' }));
         return;
       }
-      d.entries.forEach((e) => list.appendChild(this.row(e)));
+      // Group under day headers; the time column then needs only the clock time.
+      let day = '';
+      d.entries.forEach((e) => {
+        const label = dayLabel(e.ts);
+        if (label !== day) { day = label; list.appendChild(el('div', { class: 'dayhead', role: 'heading', 'aria-level': '3', text: label })); }
+        list.appendChild(this.row(e));
+      });
     },
 
     row(e) {
@@ -3949,17 +4087,15 @@
       // where it came from.
       const src = e.kind === 'agent'
         ? toolBadge(e.source, e.label)
-        : el('span', { class: 'tt-src' }, [
-            el('span', { class: 'tt-ic', html: ICON.server }),
-            el('span', { class: 'tt-nm', text: e.label }),
-          ]);
+        : el('span', { class: 'toolbadge tb-proxy' }, [document.createTextNode(e.label || 'Unknown app')]);
       row.appendChild(cell(this.COLS[0], src));
 
-      const what = el('div', { class: 'cell-app' }, [el('span', { class: 'nm', title: e.project || '', text: e.title })]);
-      if (e.failed) what.appendChild(el('span', { class: 'piibadge', text: 'failed' }));
-      if (e.piiCount > 0) what.appendChild(el('span', { class: 'piibadge key', title: e.piiCount + ' PII findings', text: 'PII' }));
-      if (e.safetyFlagged) what.appendChild(el('span', { class: 'safetybadge', title: 'Safety flagged', text: '⚠ safety' }));
-      if (e.preserved) what.appendChild(el('span', { class: 'presbadge', title: 'A durable copy is in your archive', text: 'archived' }));
+      const what = el('div', { class: 'cell-app' }, [el('span', { class: 'nm', title: (e.project ? e.project + ' · ' : '') + (e.title || ''), text: tidyTitle(e.title) })]);
+      if (e.failed) what.appendChild(el('span', { class: 'piibadge', text: 'Failed' }));
+      if (e.piiCount > 0) what.appendChild(el('span', { class: 'piibadge key', title: e.piiCount + ' PII findings', text: e.piiCount + ' PII' }));
+      if (e.safetyFlagged) what.appendChild(el('span', { class: 'safetybadge', title: 'Safety flagged', text: 'Safety flag' }));
+      // Preserved is the normal state: a quiet glyph, not a word on every row.
+      if (e.preserved) what.appendChild(el('span', { class: 'presglyph', title: 'A durable copy is in your archive', 'aria-label': 'Preserved', html: ICON.archive || ICON.shield }));
       let whatNode = what;
       if (e.snippets && e.snippets.length) {
         const stack = el('div', { class: 'cellstack' }, [what]);
@@ -3970,7 +4106,7 @@
 
       row.appendChild(cell(this.COLS[2], el('span', { class: 'cell-model', title: e.model || '', text: e.model || '·' })));
       row.appendChild(cell(this.COLS[3], el('span', { class: 'cell-tokens', text: fmtNum(e.inputTokens + e.outputTokens) })));
-      row.appendChild(cell(this.COLS[4], el('span', { class: 'cell-time', title: new Date(e.ts).toLocaleString(), text: fmtStamp(e.ts) })));
+      row.appendChild(cell(this.COLS[4], el('span', { class: 'cell-time', title: new Date(e.ts).toLocaleString(), text: clockTime(e.ts) })));
 
       // Each row opens the right detail view for its kind.
       const open = () => { if (e.kind === 'agent') Agents.openDetail(e.id); else openDetail(e.id); };
@@ -3982,6 +4118,28 @@
     teardown() {
       if (this._searchTimer) { clearTimeout(this._searchTimer); this._searchTimer = null; }
     },
+  };
+
+  // The page description lives behind an info button beside the title: shown
+  // on hover or focus, pinned open by a click, closed by Escape or a click away.
+  const PageInfo = {
+    wired: false,
+    wire() {
+      if (this.wired) return;
+      const btn = $('#pageInfoBtn'), wrap = $('#titleWrap');
+      if (!btn || !wrap) return;
+      this.wired = true;
+      btn.addEventListener('click', (e) => { e.stopPropagation(); this.toggle(!wrap.classList.contains('open')); });
+      document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) this.close(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.close(); });
+    },
+    toggle(open) {
+      const btn = $('#pageInfoBtn'), wrap = $('#titleWrap');
+      if (!btn || !wrap) return;
+      wrap.classList.toggle('open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    },
+    close() { this.toggle(false); },
   };
 
   const ROUTES = { timeline: Timeline, live: Live, history: History, agents: Agents, analytics: Analytics, engines: Engines, settings: Settings, about: About };
@@ -4015,6 +4173,7 @@
     setActiveNav(route);
     setText('#pageTitle', page.title);
     setText('#pageSub', page.sub);
+    PageInfo.close();
     closeDrawer();
     const view = $('#view');
     try { await page.render(view); }
@@ -4202,6 +4361,7 @@
     applyBrand();
     initTheme();
     if (!location.hash) location.hash = '#/live';
+    PageInfo.wire();
     window.addEventListener('hashchange', navigate);
     navigate();
     // Surface a friendly hint if no token is present at all.

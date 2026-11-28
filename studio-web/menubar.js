@@ -110,12 +110,13 @@
     if (!p) return '';
     const home = host.homeDir || '';
     let out = home && p.startsWith(home) ? '~' + p.slice(home.length) : p;
-    out = out.replace('~/Library/Mobile Documents/com~apple~CloudDocs', 'iCloud Drive');
+    out = out.replace(/^(?:~|\/Users\/[^/]+)\/Library\/Mobile Documents\/com~apple~CloudDocs/, 'iCloud Drive');
     const parts = out.split('/').filter(Boolean);
     if (out.length > 36 && parts.length > 2) out = (out.startsWith('/') ? '/' : '') + parts[0] + ' › … › ' + parts[parts.length - 1];
     else out = out.replace(/\//g, (m, i) => (i === 0 ? '/' : ' › ')).replace(/^\/ › /, '/');
     return out;
   };
+  const RECOVERY_KEY_CMD = 'security find-generic-password -s saffev -a db-key -w';
   const monogram = (name) => {
     const w = String(name || '?').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
     if (!w.length) return '?';
@@ -135,7 +136,7 @@
   const piiOne = (k) => piiLabel(k).replace(/s$/, '');
 
   /* ---- icons (stroke, currentColor) ------------------------------------- */
-  const svg = (paths, extra) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra || ''}>${paths}</svg>`;
+  const svg = (paths, extra) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra || ''}>${paths}</svg>`;
   const ICON = {
     bell: svg('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
     open: svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
@@ -157,10 +158,13 @@
     chip: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/>'),
     shield: svg('<path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/>', 'stroke-width="1.9"'),
     drive: svg('<path d="M3 12h18"/><path d="M5.5 5h13l2.5 7v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/><path d="M7 16h.01"/><path d="M11 16h.01"/>', 'stroke-width="1.9"'),
+    cloud: svg('<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>', 'stroke-width="1.9"'),
     folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    gear: svg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"/>'),
+    window: svg('<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M3 9h18"/><path d="M6.5 6.8h.01M9 6.8h.01"/>'),
+    quit: svg('<path d="M14 4h3a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3"/><path d="M10 16l-4-4 4-4"/><path d="M6 12h10"/>'),
     archive: svg('<path d="M3 7h18v3H3z"/><path d="M5 10v9h14v-9"/><path d="M10 14h4"/>', 'stroke-width="1.9"'),
   };
-  const MARK = '<svg viewBox="0 0 512 512" fill="currentColor" aria-hidden="true"><path d="M34 242H52C68 242 78 230 81 214L96 100C102 54 139 24 186 24H326C373 24 410 54 416 100L431 214C434 230 444 242 460 242H478V250H442C414 250 396 268 382 294C368 320 354 336 330 336C306 336 291 315 276 283L246 219C232 188 220 164 196 164C172 164 158 183 144 207C126 238 110 250 82 250H34Z"/><path d="M34 270H82C110 270 126 258 144 227C158 203 172 192 196 192C220 192 232 216 246 247L276 311C291 343 306 364 330 364C354 364 368 348 382 322C396 296 414 278 442 278H478V270H460C444 270 434 282 431 298L416 412C410 458 373 488 326 488H186C139 488 102 458 96 412L81 298C78 282 68 270 52 270Z"/></svg>';
 
   /* ---- state ------------------------------------------------------------ */
   const TABS = [
@@ -192,7 +196,14 @@
   };
   const ALL = Object.keys(LOADERS);
 
-  let host = { appName: 'Saffev', version: '', studioUrl: '', running: null, status: 'starting', statusText: 'Connecting…', loginEnabled: false, pinned: false };
+  let host = { appName: 'Saffev', version: '', studioUrl: '', running: null, status: 'starting', statusText: 'Connecting…', loginEnabled: false, pinned: false, material: '' };
+  // Inside the menu-bar app the window IS the card: macOS draws its shadow and
+  // (host.material) a frosted material behind the transparent page.
+  if (window.ipc) document.documentElement.classList.add('hosted');
+  function applyMaterial() {
+    if (host.material) document.documentElement.setAttribute('data-material', host.material);
+    else document.documentElement.removeAttribute('data-material');
+  }
   let tab = 'today';
   try { tab = localStorage.getItem('saffev.panel.tab') || 'today'; } catch (e) { /* storage blocked */ }
   if (tab === 'overview' || tab === 'alerts') tab = 'today';
@@ -362,7 +373,7 @@
     const push = (a) => { if (!dismissed.has(a.key)) out.push(a); };
     const live = data.live, an7 = data.an7, eng = data.engines, ag = data.agents, ver = data.verify, up = data.update;
 
-    if (host.status === 'failed') push({ key: 'svc', sev: 'danger', title: 'Service failed to start', detail: 'The log has the cause', action: { label: 'Open logs', cmd: 'logs' } });
+    if (host.status === 'failed') push({ key: 'svc', sev: 'danger', title: 'Service failed to start', detail: 'The log has the cause', action: { label: 'Open Logs', cmd: 'logs' } });
 
     if (ver && ver.intact === false) push({ key: 'integrity', sev: 'danger', title: 'Archive integrity broken', detail: ver.brokenAt || '', action: { label: 'Inspect', route: '#/agents' } });
     if (eng && eng.exposure && eng.exposure.exposed) push({ key: 'exposure', sev: 'danger', title: 'Engine reachable from the network', detail: eng.exposure.boundTo ? 'Bound to ' + eng.exposure.boundTo : '', action: { label: 'Engines', route: '#/engines' } });
@@ -372,8 +383,14 @@
         if (r.overdue > 0) push({ key: 'overdue:' + r.tool, sev: 'danger', title: r.overdue + ' ' + r.label + ' session' + (r.overdue === 1 ? '' : 's') + ' past the deletion line', detail: 'Not preserved', action: { label: 'Preserve', act: 'preserve' } });
         else if (r.expiringSoon > 0) push({ key: 'expiring:' + r.tool, sev: 'warn', title: r.expiringSoon + ' session' + (r.expiringSoon === 1 ? '' : 's') + ' expire' + (r.expiringSoon === 1 ? 's' : '') + (r.soonestExpiryTs ? ' in ' + inDays(r.soonestExpiryTs - Date.now()) : ' soon'), detail: r.label + ' · not preserved', action: { label: 'Preserve', act: 'preserve' } });
       });
-      if (ag.archive && ag.archive.enabled === false) push({ key: 'archive-off', sev: 'warn', title: 'Preservation is off', detail: 'Sessions last as long as each tool keeps them', action: { label: 'Turn on', act: 'preserve' } });
-      if (ag.archive && ag.archive.lastBackupError) push({ key: 'backup-error', sev: 'warn', title: 'Last backup failed', detail: ag.archive.lastBackupError, action: { label: 'Change folder', cmd: 'choose_export_dir' } });
+      if (ag.archive && ag.archive.enabled === false) push({ key: 'archive-off', sev: 'warn', title: 'Preservation is off', detail: 'Sessions last as long as each tool keeps them', action: { label: 'Turn On', act: 'preserve' } });
+      if (ag.archive && ag.archive.lastBackupError) {
+        const icloudErr = ag.archive.backupDestination === 'icloud';
+        push({
+          key: 'backup-error', sev: 'warn', title: 'Last backup failed', detail: ag.archive.lastBackupError,
+          action: icloudErr ? { label: 'Use Folder', act: 'use_folder' } : { label: 'Change Folder', cmd: 'choose_export_dir' },
+        });
+      }
     }
     if (live && live.piiFindingsToday > 0) push({ key: 'pii-today', sev: 'warn', title: live.piiFindingsToday + ' leak' + (live.piiFindingsToday === 1 ? '' : 's') + ' caught today', detail: 'In proxied traffic', action: { label: 'Review', route: '#/history' } });
     if (an7 && an7.failedRequests > 0) push({ key: 'failed', sev: 'info', title: an7.failedRequests + ' failed request' + (an7.failedRequests === 1 ? '' : 's') + ' this week', detail: '', action: { label: 'History', route: '#/history' } });
@@ -398,7 +415,7 @@
   const headLink = (label, route) => `<button class="link" data-route="${esc(route)}">${esc(label)}</button>`;
   const tile = (o) => `<div class="tile"${o.title ? ` title="${esc(o.title)}"` : ''}><span class="k">${esc(o.k)}</span><span class="v ${o.cls || ''}">${esc(o.v)}</span>${o.extra || ''}${o.s ? `<span class="s">${esc(o.s)}</span>` : ''}</div>`;
   const row = (o) => `<div class="row${o.click ? ' click' : ''}" ${o.click || ''}>${o.well != null ? `<span class="well ${o.wellCls || ''}">${o.well}</span>` : ''}${o.sw ? `<span class="sw" style="background:${o.sw}"></span>` : ''}<div class="main"><span class="t">${o.t}</span>${o.m ? `<span class="m">${esc(o.m)}</span>` : ''}</div>${o.trail || ''}</div>`;
-  const actionAttrs = (a) => a.route != null ? `data-route="${esc(a.route)}"` : a.cmd ? `data-cmd="${esc(a.cmd)}"` : `data-act="${esc(a.act)}"`;
+  const actionAttrs = (a) => a.route != null ? `data-route="${esc(a.route)}"` : a.page != null ? `data-page="${esc(a.page)}"` : a.cmd ? `data-cmd="${esc(a.cmd)}"` : `data-act="${esc(a.act)}"`;
   const pending = (key, what) => failed[key]
     ? `<div class="card"><div class="err">${ICON.alert}<span>Couldn’t load ${esc(what)} · ${esc(failed[key].message || String(failed[key]))}</span></div></div>`
     : `<div class="loading"><span class="spin"></span>Loading ${esc(what)}…</div>`;
@@ -428,7 +445,7 @@
     if (plan && plan.blockCostAllowanceUsd > 0) {
       const f = clamp(plan.usedFraction || 0, 0, 1);
       const cls = f >= 1 ? 'danger' : f >= 0.7 ? 'warn' : '';
-      t3 = tile({ k: 'Block', v: money(plan.spentUsd), extra: `<span class="meter ${cls}"><i style="width:${(f * 100).toFixed(0)}%"></i></span>`, s: 'of ' + money(plan.blockCostAllowanceUsd) + ' · ' + dur(plan.resetsInMs) + ' left', title: 'Current 5-hour block vs the ' + plan.plan + ' allowance' });
+      t3 = tile({ k: 'Block', v: money(plan.spentUsd), extra: `<span class="meter ${cls}"><i style="width:${(f * 100).toFixed(0)}%"></i></span>`, s: 'of ' + money(plan.blockCostAllowanceUsd) + ' · ' + dur(plan.resetsInMs), title: 'Current 5-hour block vs the ' + plan.plan + ' allowance' });
     } else if (active) {
       t3 = tile({ k: 'Block', v: money(active.totals && active.totals.costUsd), s: 'no plan set', title: 'Current 5-hour block; set a plan in Studio for an allowance' });
     } else {
@@ -439,7 +456,7 @@
     const callout = top ? `<div class="callout ${top.sev === 'danger' ? 'danger' : ''}">
         <span class="well ${sevWell[top.sev]}">${sevIcon(top)}</span>
         <div class="main"><span class="t">${esc(top.title)}</span>${top.detail ? `<span class="m">${esc(top.detail)}</span>` : ''}</div>
-        <button class="btn md ${top.sev === 'danger' ? 'danger' : 'warn'}" ${actionAttrs(top.action)} ${busy.preserve && top.action.act === 'preserve' ? 'disabled' : ''}>${esc(top.action.label)}</button>
+        <button class="btn md primary" ${actionAttrs(top.action)} ${(busy.preserve && top.action.act === 'preserve') || (busy.settings && top.action.act === 'use_folder') ? 'disabled' : ''}>${esc(top.action.label)}</button>
       </div>` : '';
 
     const recent = Array.isArray(live.recent) ? live.recent.slice(0, 4) : [];
@@ -481,7 +498,7 @@
 
     let hero;
     if (ar.enabled === false) {
-      hero = `<div class="card"><div class="row"><span class="well accent">${ICON.archive}</span><div class="main"><span class="t">Preservation is off</span><span class="m">Sessions last as long as each tool keeps them</span></div><button class="btn md primary" data-act="preserve" ${busy.preserve ? 'disabled' : ''}>${busy.preserve ? 'Turning on…' : 'Turn on'}</button></div></div>`;
+      hero = `<div class="card"><div class="row"><span class="well accent">${ICON.archive}</span><div class="main"><span class="t">Preservation is off</span><span class="m">Sessions last as long as each tool keeps them</span></div><button class="btn md primary" data-act="preserve" ${busy.preserve ? 'disabled' : ''}>${busy.preserve ? 'Turning on…' : 'Turn On'}</button></div></div>`;
     } else {
       const integrity = !ver || !ver.entries ? '' : ver.intact ? chip('ok', 'Chain intact', ICON.check) : chip('danger', 'Tampered', ICON.alert);
       hero = `<div class="hero">
@@ -504,12 +521,39 @@
         <div class="chain-cap"><span>${depth === 0 ? 'Full copy' : 'Full + ' + depth + ' change' + (depth === 1 ? '' : 's')}</span><span>${left > 0 ? 'New full copy in ' + left : 'Next one is a full copy'}</span></div>`;
     }
     const err = ar.lastBackupError ? `<div class="err">${ICON.alert}<span>${esc(ar.lastBackupError)}</span></div>` : '';
-    const reveal = ar.lastBackupDir && window.ipc ? `<button class="btn" data-reveal="${esc(ar.lastBackupDir)}">Show in Finder</button>` : `<button class="btn" data-route="#/agents">Open archive</button>`;
+    const hasIcloud = st.icloudPath != null || !!st.icloudAvailable;
+    const isIcloud = st.backupDestination ? st.backupDestination === 'icloud' : !!ar.backupIsIcloud;
+    const icloudDis = !st.icloudAvailable || busy.settings || !data.settings;
+    const destSeg = hasIcloud
+      ? `<div class="seg full inset" role="radiogroup" aria-label="Backup destination">
+          <button role="radio" aria-checked="${!isIcloud}" data-bdest="export_dir" ${busy.settings || !data.settings ? 'disabled' : ''}>Folder</button>
+          <button role="radio" aria-checked="${isIcloud}" data-bdest="icloud" ${icloudDis ? 'disabled' : ''}${!st.icloudAvailable && st.icloudReason ? ` title="${esc(st.icloudReason)}"` : ''}>iCloud Drive</button>
+        </div>`
+      : '';
+    const unavail = (st.icloudPath != null && !st.icloudAvailable && st.icloudReason)
+      ? `<div class="dest-sub wrap">${ICON.info}<span>${esc(st.icloudReason)}</span></div>`
+      : '';
+    let destBlock;
+    if (isIcloud) {
+      const target = st.backupDirEffective || ar.backupDirEffective || st.icloudPath || '';
+      destBlock = `<div class="dest-box">
+          <div class="dest">${ICON.cloud}<span title="${esc(target)}">${esc(shortPath(target) || 'iCloud Drive › Saffev')}</span></div>
+          ${unavail}
+          <div class="dest-sub">${ICON.lock}<span>Encrypted locally before iCloud syncs</span></div>
+          <div class="dest-sub">${ICON.key}<span>Recovery key · stays in Keychain</span><button class="link" data-act="copy_key_cmd" title="${esc(RECOVERY_KEY_CMD)}">Copy command</button></div>
+        </div>`;
+    } else {
+      const target = st.backupDirEffective || ar.backupDirEffective || st.exportDirEffective || '~';
+      destBlock = `<div class="dest-box">
+          <div class="dest">${ICON.folder}<span title="${esc(target)}">${esc(shortPath(target) || '~')}</span><button class="link" data-cmd="choose_export_dir" ${busy.chooseDir ? 'disabled' : ''}>Change…</button></div>
+          ${unavail}
+        </div>`;
+    }
+    const reveal = ar.lastBackupDir && window.ipc ? `<button class="btn" data-reveal="${esc(ar.lastBackupDir)}">Show in Finder</button>` : `<button class="btn" data-route="#/agents">Open Archive</button>`;
     const backup = `<div class="card">
-        <div class="row"><span class="well accent">${ICON.drive}</span><div class="main"><span class="t">${esc(title)}</span>${meta ? `<span class="m">${esc(meta)}</span>` : ''}</div>${chip('', every)}</div>
-        ${chain}${err}
-        <div class="dest">${ICON.folder}<span title="${esc(st.exportDirEffective || '')}">${esc(shortPath(st.exportDirEffective || '~') || '~')}</span><button class="link" data-cmd="choose_export_dir" ${busy.chooseDir ? 'disabled' : ''}>Change</button></div>
-        <div class="pair"><button class="btn primary" data-act="backup" ${running ? 'disabled' : ''}>${running ? 'Backing up…' : 'Back up now'}</button>${reveal}</div>
+        <div class="row"><span class="well accent">${isIcloud ? ICON.cloud : ICON.drive}</span><div class="main"><span class="t">${esc(title)}</span>${meta ? `<span class="m">${esc(meta)}</span>` : ''}</div>${chip('', every)}</div>
+        ${chain}${err}${destSeg}${destBlock}
+        <div class="pair"><button class="btn primary" data-act="backup" ${running ? 'disabled' : ''}>${running ? 'Backing up…' : 'Back Up Now'}</button>${reveal}</div>
       </div>`;
 
     const atRisk = (ag.atRisk || []).filter((r) => r.total > 0 || r.expiringSoon > 0 || r.overdue > 0)
@@ -517,12 +561,12 @@
     const clockRows = atRisk.length ? atRisk.slice(0, 5).map((r) => {
       const trail = r.overdue > 0 ? chip('danger', r.overdue + ' overdue')
         : r.expiringSoon > 0 ? chip('warn', r.expiringSoon + (r.soonestExpiryTs ? ' in ' + inDays(r.soonestExpiryTs - Date.now()) : ' expiring'))
-        : chip('ok', 'Safe');
+        : chip('ok', 'Safe', ICON.check);
       return row({ well: esc(monogram(r.label)), t: esc(r.label), m: retentionLine(r), trail });
     }).join('') : `<div class="empty-row">${ar.count ? 'Every session is preserved' : 'Nothing near a deletion line'}</div>`;
 
     return `${hero}${backup}
-      ${head('Deletion clock', headLink('Agents', '#/agents'))}
+      ${head('Deletion Clock', headLink('Agents', '#/agents'))}
       <div class="list">${clockRows}</div>`;
   }
 
@@ -542,7 +586,7 @@
       redact: { t: 'Redacting', m: 'PII removed in both directions.', well: 'accent' },
     }[posture];
     const locked = governed(st, 'masking.enabled') || governed(st, 'masking.dry_run');
-    const seg = [['observe', 'Observe'], ['dry', 'Dry run'], ['redact', 'Redact']].map(([id, label]) =>
+    const seg = [['observe', 'Observe'], ['dry', 'Dry Run'], ['redact', 'Redact']].map(([id, label]) =>
       `<button role="radio" aria-checked="${posture === id}" data-posture="${id}" ${locked || busy.settings || !data.settings ? 'disabled' : ''}>${label}</button>`).join('');
     const card = `<div class="card posture">
         <div class="row"><span class="well ${info.well}">${ICON.shield}</span><div class="main"><span class="t">${info.t}</span><span class="m">${locked ? 'Set by your team policy' : info.m}</span></div></div>
@@ -568,8 +612,8 @@
       ? `<div class="inline"><span class="bad">${ICON.lock}</span><span class="grow">Blocking ${esc(st.maskingBlockKinds.map(piiOne).join(', '))}</span><button class="link" data-page="settings">Edit</button></div>` : '';
 
     return `${card}${tiles}
-      ${head('By kind', headLink('Full report', '#/analytics/privacy'))}
-      <div class="list kinds">${bars}</div>
+      ${head('By Kind', headLink('Full Report', '#/analytics/privacy'))}
+      <div class="list mod kinds">${bars}</div>
       ${anyNoisy ? '<div class="foot-note">Phone and IP often match version numbers and ports; shown dimmed.</div>' : ''}
       ${blocks}`;
   }
@@ -640,7 +684,7 @@
         meter = `<span class="meter lg ${cls}"><i style="width:${(f * 100).toFixed(0)}%"></i><i class="proj" style="width:${(proj * 100).toFixed(0)}%"></i></span>
           <div class="cap"><span>${Math.round(f * 100)}% of ${esc(plan.plan)} allowance</span><span>${money(plan.blockCostAllowanceUsd)}</span></div>`;
       }
-      block = `${head('This 5-hour block', plan ? `<span class="aside">resets in ${esc(dur(plan.resetsInMs))}</span>` : '')}
+      block = `${head('This 5-Hour Block', plan ? `<span class="aside">resets in ${esc(dur(plan.resetsInMs))}</span>` : '')}
         <div class="card"><div class="quad">
           <div><b>${money(spent)}</b><span>spent</span></div>
           <div><b>${money(b.costPerHour)}</b><span>per hour</span></div>
@@ -648,7 +692,7 @@
           <div><b>${money(b.projectedCostUsd)}</b><span>projected</span></div>
         </div>${meter}</div>`;
     } else {
-      block = `${head('This 5-hour block')}<div class="list"><div class="empty-row">Nothing in the last 5 hours</div></div>`;
+      block = `${head('This 5-Hour Block')}<div class="list"><div class="empty-row">Nothing in the last 5 hours</div></div>`;
     }
 
     const tools = ((ag && ag.tools) || []).filter((t) => t.present && (tok ? t.tokens > 0 : t.costUsd > 0))
@@ -667,21 +711,21 @@
   function viewAlerts() {
     const alerts = deriveAlerts();
     if (!alerts.length) {
-      return `<div class="card empty-state"><span class="well lg accent">${ICON.check}</span><h1>All quiet</h1><p>New alerts land here, evaluated on this Mac.</p></div>`;
+      return `<div class="card empty-state"><span class="well lg green">${ICON.check}</span><h1>No Alerts</h1><p>Alerts are evaluated on this Mac and appear here.</p></div>`;
     }
-    return alerts.map((a) => {
-      const primary = a.action ? `<button class="btn sm ${a.sev === 'danger' ? 'danger' : a.sev === 'warn' ? 'warn' : ''}" ${actionAttrs(a.action)}>${esc(a.action.label)}</button>` : '';
+    return '<div class="alerts">' + alerts.map((a) => {
+      const primary = a.action ? `<button class="btn sm" ${actionAttrs(a.action)}>${esc(a.action.label)}</button>` : '';
       const when = a.ts ? agoShort(a.ts) : a.live ? 'live' : '';
       return `<article class="alert"><span class="well ${sevWell[a.sev]}">${sevIcon(a)}</span>
         <div class="main"><div><h2>${esc(a.title)}</h2>${a.detail ? `<div class="m">${esc(a.detail)}</div>` : ''}</div>
-        <div class="acts">${primary}<button class="btn sm" data-dismiss="${esc(a.key)}">Dismiss</button></div></div>
+        <div class="acts">${primary}<button class="btn sm plain" data-dismiss="${esc(a.key)}">Dismiss</button></div></div>
         ${when ? `<span class="when">${esc(when)}</span>` : ''}</article>`;
-    }).join('');
+    }).join('') + '</div>';
   }
 
   /* ---- Settings (sub-page) ---------------------------------------------- */
   const sw = (field, on, label, disabled) => `<button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(label)}" data-setting="${field}" data-next="${on ? 'false' : 'true'}" ${disabled || busy.settings ? 'disabled' : ''}><span></span></button>`;
-  const set = (label, sub, control, off) => `<div class="set${off ? ' off' : ''}"><div class="copy"><span>${esc(label)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${control}</div>`;
+  const set = (label, sub, control, off, title) => `<div class="set${off ? ' off' : ''}"><div class="copy"><span${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</span>${sub ? `<small title="${esc(sub)}">${esc(sub)}</small>` : ''}</div>${control}</div>`;
   function viewSettings() {
     const st = data.settings;
     if (!st) return pending('settings', 'settings');
@@ -692,6 +736,15 @@
     const themeSeg = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, l]) => `<button role="radio" aria-checked="${themeChoice === id}" data-theme-choice="${id}">${l}</button>`).join('');
     const hours = st.backupIntervalHours || 24;
     const freqSeg = [[1, '1h'], [6, '6h'], [24, 'Daily'], [168, 'Weekly']].map(([h, l]) => `<button role="radio" aria-checked="${hours === h}" data-interval="${h}" ${!autoBackup || busy.settings ? 'disabled' : ''}>${l}</button>`).join('');
+    const hasIcloud = st.icloudPath != null || !!st.icloudAvailable;
+    const isIcloud = st.backupDestination === 'icloud';
+    const destSeg = [['export_dir', 'Folder'], ['icloud', 'iCloud Drive']].map(([id, l]) => {
+      const dis = busy.settings || (id === 'icloud' && !st.icloudAvailable);
+      const tip = id === 'icloud' && !st.icloudAvailable && st.icloudReason ? ` title="${esc(st.icloudReason)}"` : '';
+      return `<button role="radio" aria-checked="${(isIcloud ? 'icloud' : 'export_dir') === id}" data-bdest="${id}" ${dis ? 'disabled' : ''}${tip}>${l}</button>`;
+    }).join('');
+    const icloudTarget = st.backupDirEffective || st.icloudPath || '';
+    const folderTarget = st.backupDirEffective || st.exportDirEffective || '~';
     return `<section class="group"><h2>General</h2><div class="list">
         ${set('Open at login', '', sw('loginEnabled', !!host.loginEnabled, 'Open at login'))}
         ${set('Appearance', '', `<div class="seg sm inset" role="radiogroup" aria-label="Appearance">${themeSeg}</div>`)}
@@ -703,13 +756,16 @@
       <section class="group"><h2>Backups</h2><div class="list">
         ${set('Back up automatically', 'Only what changed since the last one', sw('backupAuto', autoBackup, 'Back up automatically'))}
         ${set('Frequency', '', `<div class="seg sm inset" role="radiogroup" aria-label="Backup frequency">${freqSeg}</div>`, !autoBackup)}
-        ${set('Folder', shortPath(st.exportDirEffective || '~'), `<button class="btn sm" data-cmd="choose_export_dir" ${busy.chooseDir ? 'disabled' : ''}>Change</button>`)}
+        ${hasIcloud ? set('Destination', !st.icloudAvailable && st.icloudReason ? st.icloudReason : '', `<div class="seg sm inset" role="radiogroup" aria-label="Backup destination">${destSeg}</div>`) : ''}
+        ${isIcloud
+          ? set(shortPath(icloudTarget) || 'iCloud Drive › Saffev', 'Encrypted on this Mac · key stays in Keychain', `<button class="btn sm" data-act="copy_key_cmd" title="${esc(RECOVERY_KEY_CMD)}">Copy Key Cmd</button>`, false, icloudTarget)
+          : set('Folder', shortPath(folderTarget), `<button class="btn sm" data-cmd="choose_export_dir" ${busy.chooseDir ? 'disabled' : ''}>Change…</button>`, false, folderTarget)}
       </div></section>
       <section class="group"><h2>Privacy</h2><div class="list">
         ${set('PII masking', maskLocked ? 'Set by your team policy' : '', sw('maskingEnabled', maskingOn, 'PII masking', maskLocked))}
         ${set('Dry run first', dryLocked ? 'Set by your team policy' : 'Record matches, change nothing', sw('maskingDryRun', !!st.maskingDryRun, 'Masking dry run', !maskingOn || dryLocked), !maskingOn)}
       </div></section>
-      <button class="studio-link" data-route="#/settings">Advanced settings in Studio ${ICON.open}</button>`;
+      <button class="studio-link" data-route="#/settings">Advanced Settings in Studio ${ICON.open}</button>`;
   }
 
   /* ---- service stopped -------------------------------------------------- */
@@ -717,15 +773,15 @@
     const failedStart = host.status === 'failed';
     const starting = host.status === 'starting';
     const ar = data.agents && data.agents.archive;
-    const safe = ar ? `<div class="list">
-        ${ar.count ? row({ well: ICON.check, wellCls: 'accent', t: esc(full(ar.count) + ' sessions safe'), trail: '<span class="share">encrypted</span>' }) : ''}
-        ${ar.lastBackupTs ? row({ well: ICON.check, wellCls: 'accent', t: esc('Last backup ' + ago(ar.lastBackupTs)), trail: '' }) : ''}
+    const safe = ar ? `<div class="list mod">
+        ${ar.count ? row({ well: ICON.check, wellCls: 'green', t: esc(full(ar.count) + ' sessions safe'), trail: '<span class="share">encrypted</span>' }) : ''}
+        ${ar.lastBackupTs ? row({ well: ICON.check, wellCls: 'green', t: esc('Last backup ' + ago(ar.lastBackupTs)), trail: '' }) : ''}
       </div>` : '';
     return `<div class="card empty-state">
         <span class="well lg ${failedStart ? 'danger' : ''}">${failedStart ? ICON.alert : ICON.pause}</span>
         <h1>${failedStart ? 'Saffev couldn’t start' : starting ? 'Starting…' : 'Recording is paused'}</h1>
         <p>${failedStart ? 'The log has the cause.' : 'Nothing new is captured or preserved.'}</p>
-        <div class="pair"><button class="btn primary" data-cmd="start" ${starting ? 'disabled' : ''}>${ICON.play} ${starting ? 'Starting…' : 'Start'}</button><button class="btn" data-cmd="logs">Open logs</button></div>
+        <div class="pair"><button class="btn primary" data-cmd="start" ${starting ? 'disabled' : ''}>${ICON.play} ${starting ? 'Starting…' : 'Start'}</button><button class="btn" data-cmd="logs">Open Logs</button></div>
       </div>${ar && (ar.count || ar.lastBackupTs) ? safe : ''}`;
   }
 
@@ -746,7 +802,7 @@
     const hd = $('#hd');
     if (page) {
       hd.className = 'hd sub';
-      const clear = page === 'alerts' && deriveAlerts().length ? '<button class="btn sm ghost" data-cmd="clear_alerts">Clear all</button>' : '';
+      const clear = page === 'alerts' && deriveAlerts().length ? '<button class="btn sm ghost" data-cmd="clear_alerts">Clear All</button>' : '';
       const aside = page === 'settings' ? '<span class="share" style="padding-right:4px;font-size:12px;color:var(--p-text-3)">Saved instantly</span>' : '';
       return setHtml(hd, `<button class="ib" data-page="" aria-label="Back">${ICON.back}</button><h1>${page === 'alerts' ? 'Alerts' : 'Settings'}</h1>${clear}${aside}`);
     }
@@ -756,15 +812,14 @@
     const tools = data.agents && Array.isArray(data.agents.tools) ? data.agents.tools.filter((t) => t.present).length : 0;
     const text = s === 'running' ? (stale ? 'Reconnecting…' : tools ? 'Recording · ' + tools + ' tool' + (tools === 1 ? '' : 's') : 'Recording')
       : s === 'starting' ? 'Starting…' : s === 'failed' ? 'Failed to start' : 'Stopped';
-    const alerts = deriveAlerts();
-    const hot = alerts.filter((a) => a.sev !== 'info').length;
-    const danger = alerts.some((a) => a.sev === 'danger');
-    const badge = hot ? `<span class="badge ${danger ? '' : 'warn'}">${hot > 9 ? '9+' : hot}</span>` : '';
-    return setHtml(hd, `<span class="mark ${s === 'running' ? '' : 'off'}">${MARK}</span>
+    // The switch is the service itself: on = recording. It mirrors the host's
+    // state; flipping it sends start / stop and the host's next setState moves it.
+    const on = s === 'running' || s === 'starting';
+    const recSwitch = `<button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="Recording"
+        title="${on ? 'Stop recording (the service stops)' : 'Start recording'}" data-cmd="${on ? 'stop' : 'start'}" ${s === 'starting' ? 'disabled' : ''}><span></span></button>`;
+    return setHtml(hd, `<span class="mark ${s === 'running' ? '' : 'off'}" aria-hidden="true"></span>
       <div class="wm"><b>${esc(host.appName || 'Saffev')}</b><span class="status ${cls}"><span class="dot"></span>${esc(text)}</span></div>
-      <button class="ib" data-page="alerts" aria-label="Alerts${hot ? ', ' + hot + ' need you' : ''}" title="Alerts">${ICON.bell}${badge}</button>
-      <button class="ib" data-route="" aria-label="Open Studio" title="Open Studio">${ICON.open}</button>
-      <button class="ib" data-page="settings" aria-label="Settings" title="Settings">${ICON.sliders}</button>`);
+      ${recSwitch}`);
   }
   function renderTabs() {
     const nav = $('#tabs');
@@ -790,24 +845,36 @@
     body.scrollTop = scroll;
     return true;
   }
+  const mi = (attrs, icon, label, trail) => `<button class="mi" ${attrs}>${icon}<span class="lbl">${esc(label)}</span>${trail || ''}</button>`;
   function renderFooter() {
     const foot = $('#foot');
     const port = (host.studioUrl || '').match(/:(\d+)\/?$/);
-    const ver = (host.version ? 'v' + host.version : '') + (port ? ' · :' + port[1] : '');
+    const ver = (host.version ? 'Version ' + host.version : '') + (port ? ' · port ' + port[1] : '');
     if (page === 'settings') {
-      return setHtml(foot, `<span class="ver">${esc(ver)}</span><button class="btn sm ghost quit" data-cmd="quit" title="Quit the menu-bar app (the service keeps running)">Quit Saffev</button>`);
+      return setHtml(foot, `<div class="sep"></div>
+        ${mi('data-route=""', ICON.window, 'Open Saffev Studio', '<kbd>⌘O</kbd>')}
+        <button class="mi quit" data-cmd="quit" title="Quit the menu-bar app (the service keeps running)">${ICON.quit}<span class="lbl">Quit Saffev</span></button>
+        <div class="util"><span class="ver">${esc(ver)}</span></div>`);
     }
     if (page === 'alerts') {
-      return setHtml(foot, `<span class="ver">Evaluated on this Mac</span><button class="btn sm ghost" data-page="settings">Settings</button>`);
+      return setHtml(foot, `<div class="sep"></div>
+        ${mi('data-page="settings"', ICON.gear, 'Settings…', '<kbd>⌘,</kbd>')}
+        <div class="util"><span class="ver">Evaluated on this Mac</span></div>`);
     }
     const running = hostStatus() === 'running';
-    const starting = hostStatus() === 'starting';
-    return setHtml(foot, `<span class="ver">${esc(ver)}</span>
-      ${window.ipc ? `<button class="ib sm" data-cmd="pin" aria-label="Keep the panel open" aria-pressed="${host.pinned ? 'true' : 'false'}" title="${host.pinned ? 'Unpin' : 'Keep open'}">${ICON.pin}</button>` : ''}
-      <button class="ib sm" data-cmd="restart" aria-label="Restart service" title="Restart service" ${running ? '' : 'disabled'}>${ICON.restart}</button>
-      <button class="ib sm" data-cmd="logs" aria-label="Open logs" title="Open logs">${ICON.logs}</button>
-      ${running ? `<button class="ib sm" data-cmd="stop" aria-label="Stop service" title="Stop service">${ICON.power}</button>`
-        : `<button class="ib sm" data-cmd="start" aria-label="Start service" title="Start service" ${starting ? 'disabled' : ''}>${ICON.play}</button>`}`);
+    const alerts = deriveAlerts();
+    const hot = alerts.filter((a) => a.sev !== 'info').length;
+    const danger = alerts.some((a) => a.sev === 'danger');
+    const badge = hot ? `<span class="badge ${danger ? '' : 'warn'}">${hot > 9 ? '9+' : hot}</span>` : '';
+    return setHtml(foot, `<div class="sep"></div>
+      ${mi(`data-page="alerts" aria-label="Alerts${hot ? ', ' + hot + ' need you' : ''}"`, ICON.bell, 'Alerts', badge)}
+      ${mi('data-route=""', ICON.window, 'Open Saffev Studio', '<kbd>⌘O</kbd>')}
+      ${mi('data-page="settings"', ICON.gear, 'Settings…', '<kbd>⌘,</kbd>')}
+      <div class="util"><span class="ver">${esc(ver)}</span>
+        ${window.ipc ? `<button class="ib sm" data-cmd="pin" aria-label="Keep the panel open" aria-pressed="${host.pinned ? 'true' : 'false'}" title="${host.pinned ? 'Unpin' : 'Keep open'}">${ICON.pin}</button>` : ''}
+        <button class="ib sm" data-cmd="restart" aria-label="Restart service" title="Restart service" ${running ? '' : 'disabled'}>${ICON.restart}</button>
+        <button class="ib sm" data-cmd="logs" aria-label="Open logs" title="Open logs">${ICON.logs}</button>
+      </div>`);
   }
   function render() {
     const changed = renderHeader() | renderTabs() | renderBody() | renderFooter();
@@ -914,6 +981,32 @@
     else if (p === 'dry') putSettings({ maskingEnabled: true, maskingDryRun: true }, 'Dry run on');
     else if (window.confirm('Start redacting? Detected PII will be removed from requests and responses before they are forwarded.')) putSettings({ maskingEnabled: true, maskingDryRun: false }, 'Redacting');
   }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* fall through to legacy copy */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0;pointer-events:none;-webkit-user-select:text;user-select:text';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+  async function copyRecoveryCmd() {
+    const ok = await copyText(RECOVERY_KEY_CMD);
+    if (ok) notice({ kind: 'ok', title: 'Copied key command', detail: 'Run in Terminal to view your Keychain key' });
+    else notice({ kind: 'error', title: 'Could not copy', detail: RECOVERY_KEY_CMD });
+  }
   function openPage(p) {
     page = p || null;
     render();
@@ -921,12 +1014,19 @@
   }
 
   document.addEventListener('click', (ev) => {
-    const t = ev.target.closest('[data-tab],[data-page],[data-route],[data-cmd],[data-act],[data-dismiss],[data-mode],[data-setting],[data-theme-choice],[data-reveal],[data-interval],[data-posture]');
+    const t = ev.target.closest('[data-tab],[data-page],[data-route],[data-cmd],[data-act],[data-dismiss],[data-mode],[data-setting],[data-theme-choice],[data-reveal],[data-interval],[data-posture],[data-bdest]');
     if (!t || t.disabled) return;
     const d = t.dataset;
     if (d.reveal) { ipc({ cmd: 'reveal', path: d.reveal }); return; }
     if (d.page != null) { openPage(d.page); return; }
     if (d.interval) { putSettings({ backupIntervalHours: parseInt(d.interval, 10) }, 'Backup frequency saved'); return; }
+    if (d.bdest) {
+      const cur = (data.settings && data.settings.backupDestination) || 'export_dir';
+      if (d.bdest !== cur) {
+        putSettings({ backupDestination: d.bdest }, d.bdest === 'icloud' ? 'Backing up to iCloud Drive' : 'Backing up to folder');
+      }
+      return;
+    }
     if (d.posture) { setPosture(d.posture); return; }
     if (d.themeChoice) { setTheme(d.themeChoice); return; }
     if (d.setting) { updateSetting(d.setting, d.next === 'true'); return; }
@@ -942,6 +1042,8 @@
     if (d.dismiss) { dismissed.add(d.dismiss); render(); return; }
     if (d.act === 'preserve') { preserveNow(); return; }
     if (d.act === 'backup') { backupNow(); return; }
+    if (d.act === 'copy_key_cmd') { copyRecoveryCmd(); return; }
+    if (d.act === 'use_folder') { putSettings({ backupDestination: 'export_dir' }, 'Switched to folder'); return; }
     const cmd = d.cmd;
     if (cmd === 'pin') { host.pinned = !host.pinned; ipc({ cmd: 'set_pinned', pinned: host.pinned }); renderFooter(); return; }
     if (cmd === 'clear_alerts') { deriveAlerts().forEach((a) => dismissed.add(a.key)); render(); return; }
@@ -956,6 +1058,7 @@
     const n = parseInt(e.key, 10);
     if ((e.metaKey || e.ctrlKey) && n >= 1 && n <= TABS.length) { tab = TABS[n - 1].id; page = null; render(); refresh(false); e.preventDefault(); }
     if ((e.metaKey || e.ctrlKey) && e.key === ',') { openPage('settings'); e.preventDefault(); }
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'o' || e.key === 'O')) { ipc({ cmd: 'open', route: '' }); e.preventDefault(); }
   });
 
   /* ---- height reporting ------------------------------------------------- */
@@ -965,7 +1068,7 @@
     heightRaf = requestAnimationFrame(() => {
       heightRaf = null;
       const p = $('#panel');
-      if (p) ipc({ cmd: 'resize', height: p.offsetHeight + 30 });
+      if (p) ipc({ cmd: 'resize', height: p.offsetHeight });
     });
   }
   if (window.ResizeObserver) new ResizeObserver(() => reportHeight()).observe($('#panel'));
@@ -975,6 +1078,7 @@
     setState(s) {
       const was = host.status;
       host = Object.assign({}, host, s || {});
+      applyMaterial();
       if (was !== host.status && host.status === 'running') refresh(true);
       render();
     },
@@ -986,9 +1090,15 @@
     async exportDirChosen(path) {
       busy.chooseDir = false;
       if (!path) { renderBody(); return; }
+      const norm = (p) => String(p || '').replace(/\/+$/, '');
+      const st = data.settings || {};
+      const isIcloudChoice = !!(st.icloudPath && norm(path) === norm(st.icloudPath));
+      const body = isIcloudChoice
+        ? { backupDestination: 'icloud' }
+        : { exportDir: path, backupDestination: 'export_dir' };
       try {
-        await api('/settings', { method: 'PUT', body: { exportDir: path } });
-        notice({ kind: 'ok', title: 'Backup folder saved', detail: shortPath(path) });
+        await api('/settings', { method: 'PUT', body });
+        notice({ kind: 'ok', title: isIcloudChoice ? 'Backing up to iCloud Drive' : 'Backup folder saved', detail: shortPath(path) });
         await load(['settings', 'agents'], true);
       } catch (e) {
         notice({ kind: 'error', title: 'Not saved', detail: e.message || String(e) });

@@ -175,19 +175,26 @@ mod tests {
 
     #[test]
     fn selected_brand_mark_is_used_on_every_embedded_surface() {
-        const MARK_FINGERPRINT: &str = "M34 242H52C68 242";
+        let mark = StudioAssets::get("brand-mark.svg").expect("embedded Saffev mark");
+        let mark = std::str::from_utf8(&mark.data).expect("SVG text");
+        let shape = mark
+            .lines()
+            .find(|line| line.contains("<path "))
+            .expect("the shared SVG has a path")
+            .trim();
+        assert!(shape.contains("fill-rule=\"evenodd\""));
+        let css = StudioAssets::get("brand.css").expect("embedded brand stylesheet");
+        assert!(String::from_utf8_lossy(&css.data).contains("url(\"/brand-mark.svg\")"));
         for path in ["index.html", "menubar.html", "favicon.svg"] {
             let asset =
                 StudioAssets::get(path).unwrap_or_else(|| panic!("missing brand surface: {path}"));
             let text = String::from_utf8_lossy(&asset.data);
-            assert!(
-                text.contains(MARK_FINGERPRINT),
-                "{path} does not contain the selected Saffev mark"
-            );
-            assert!(
-                !text.contains("circle cx=\"17\""),
-                "{path} still contains the retired target icon"
-            );
+            let brand = if path == "favicon.svg" {
+                shape
+            } else {
+                "href=\"/brand.css\""
+            };
+            assert!(text.contains(brand), "{path} does not use the shared mark");
         }
     }
 

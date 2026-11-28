@@ -435,7 +435,30 @@ fn default_archive_interval_minutes() -> u32 {
     5
 }
 
-/// Backups: encrypted copies of the store written to the export destination
+/// Where backups are written when `saffev backup`, `POST /api/backup`, or the
+/// automatic schedule runs without an explicit `--out` override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupDestination {
+    /// The configured `export_dir` (or the user's home folder when unset).
+    #[default]
+    ExportDir,
+    /// Dedicated `Saffev` folder inside macOS iCloud Drive
+    /// (`~/Library/Mobile Documents/com~apple~CloudDocs/Saffev`).
+    Icloud,
+}
+
+impl BackupDestination {
+    /// Stable wire/settings identifier (`"export_dir"` or `"icloud"`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BackupDestination::ExportDir => "export_dir",
+            BackupDestination::Icloud => "icloud",
+        }
+    }
+}
+
+/// Backups: encrypted copies of the store written to the backup destination
 /// (`saffev backup`, the panel's Back up, and the optional schedule).
 ///
 /// A chain is one **full** copy followed by **incremental** ones that carry
@@ -443,8 +466,12 @@ fn default_archive_interval_minutes() -> u32 {
 /// and fast. Restore with `saffev restore <folder>`, which replays the chain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupConfig {
+    /// Where backups land: `export_dir` (default, backwards compatible) or
+    /// `icloud` (opt-in macOS iCloud Drive `Saffev` subfolder).
+    #[serde(default)]
+    pub destination: BackupDestination,
     /// Back up automatically every `interval_hours`. **Off by default**: it
-    /// writes to the export destination, which is the user's choice to make.
+    /// writes to the backup destination, which is the user's choice to make.
     #[serde(default)]
     pub auto: bool,
     /// Hours between automatic backups (clamped to ≥1). A backup missed while
@@ -467,6 +494,7 @@ pub struct BackupConfig {
 impl Default for BackupConfig {
     fn default() -> Self {
         BackupConfig {
+            destination: BackupDestination::default(),
             auto: false,
             interval_hours: default_backup_interval_hours(),
             full_every: default_backup_full_every(),
@@ -1000,6 +1028,18 @@ impl Config {
                 }
             }
             None => crate::agents::home(),
+        }
+    }
+
+    /// Base directory backup folders (`Saffev-Backup-*`) are created inside.
+    ///
+    /// Returns the dedicated iCloud Drive `Saffev` subfolder when
+    /// `backup.destination == BackupDestination::Icloud`, otherwise falls back
+    /// to [`Self::export_base`].
+    pub fn backup_base(&self) -> PathBuf {
+        match self.backup.destination {
+            BackupDestination::Icloud => crate::backup::icloud_backup_dir(),
+            BackupDestination::ExportDir => self.export_base(),
         }
     }
 
@@ -1911,5 +1951,39 @@ days = 14
             ..Default::default()
         };
         assert_eq!(cfg.export_base(), crate::agents::home());
+    }
+
+    #[test]
+    fn backup_destination_defaults_round_trips_and_backup_base() {
+        let _g = crate::backup::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root = unique_temp_dir("icloud-cfg");
+        let _env = crate::backup::IcloudEnvGuard::set(&root);
+
+        // Older configs without `[backup]` or `destination` default to `export_dir`.
+        let older: Config = toml::from_str("mode = \"cooperative\"").expect("older config loads");
+        assert_eq!(older.backup.destination, BackupDestination::ExportDir);
+        assert_eq!(older.backup_base(), older.export_base());
+
+        // Setting `destination = "icloud"` round-trips through TOML and switches `backup_base()`.
+        let mut cfg = Config {
+            export_dir: Some(PathBuf::from("/Volumes/Backups")),
+            ..Default::default()
+        };
+        cfg.backup.destination = BackupDestination::Icloud;
+        let text = toml::to_string_pretty(&cfg).expect("serialize");
+        assert!(
+            text.contains("destination = \"icloud\""),
+            "expected snake_case destination in TOML: {text}"
+        );
+        let loaded: Config = toml::from_str(&text).expect("deserialize");
+        assert_eq!(loaded.backup.destination, BackupDestination::Icloud);
+        assert_eq!(
+            loaded.export_dir,
+            Some(PathBuf::from("/Volumes/Backups")),
+            "export_dir preserved independently"
+        );
+        assert_eq!(loaded.backup_base(), root.join(crate::backup::ICLOUD_SUBFOLDER));
     }
 }

@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::brain::{Confidence, PiiKind, Side};
-use crate::config::{HandoverPolicy, Mode, Retention};
+use crate::config::{BackupDestination, HandoverPolicy, Mode, Retention};
 use crate::store::{AdoptionState, PiiAction, SourceConfidence, TokenSource};
 
 /// `GET /api/health` — liveness + identity.
@@ -462,12 +462,27 @@ pub struct SettingsView {
     /// (`<repo>/.saffev/sessions/`, opt-in).
     #[serde(default)]
     pub archive_mirror_repos: bool,
-    /// Scheduled incremental backups to the export destination.
+    /// Scheduled incremental backups to the backup destination.
     #[serde(default)]
     pub backup_auto: bool,
     /// Hours between scheduled backups.
     #[serde(default)]
     pub backup_interval_hours: u32,
+    /// Configured backup destination (`"export_dir"` | `"icloud"`).
+    #[serde(default)]
+    pub backup_destination: BackupDestination,
+    /// Concrete directory backups land in right now (display-only).
+    #[serde(default)]
+    pub backup_dir_effective: String,
+    /// Whether macOS iCloud Drive (or `SAFFEV_ICLOUD_DRIVE_ROOT`) is available.
+    #[serde(default)]
+    pub icloud_available: bool,
+    /// Concrete iCloud Drive `.../Saffev` path on macOS (or when env override is set).
+    #[serde(default)]
+    pub icloud_path: Option<String>,
+    /// Why iCloud Drive is unavailable on macOS (e.g. not signed in / disabled).
+    #[serde(default)]
+    pub icloud_reason: Option<String>,
     /// On-disk size of the store database (+WAL), for the System panel.
     #[serde(default)]
     pub db_bytes: u64,
@@ -546,6 +561,10 @@ pub struct SettingsUpdate {
     /// Hours between scheduled backups (1..=720). Applies from the next check.
     #[serde(default)]
     pub backup_interval_hours: Option<u32>,
+    /// Switch the backup destination (`"export_dir"` | `"icloud"`). Hot-reloadable;
+    /// switching to `"icloud"` validates iCloud Drive without overwriting `exportDir`.
+    #[serde(default)]
+    pub backup_destination: Option<BackupDestination>,
 }
 
 /// SSE payload pushed on `/api/stream`. Tagged by `type` so the SPA can switch.
@@ -771,6 +790,16 @@ pub struct ArchiveStatusView {
     /// When the schedule will next run a backup (when automatic backups are on).
     #[serde(default)]
     pub next_backup_ts: Option<i64>,
+    /// Active backup destination (`"export_dir"` | `"icloud"`).
+    #[serde(default)]
+    pub backup_destination: String,
+    /// Concrete directory backups land in right now.
+    #[serde(default)]
+    pub backup_dir_effective: String,
+    /// True when the active backup destination is iCloud Drive (either by
+    /// destination setting or because `export_dir` points inside iCloud Drive).
+    #[serde(default)]
+    pub backup_is_icloud: bool,
 }
 
 /// `POST /api/backup` — what one backup run did.

@@ -409,6 +409,10 @@ pub fn run_tray() -> ExitCode {
         pinned: panel.as_ref().map(|p| p.pinned).unwrap_or(false),
         theme: theme.to_string(),
         home_dir: crate::agents::home().to_string_lossy().to_string(),
+        material: panel
+            .as_ref()
+            .map(|p| p.material().to_string())
+            .unwrap_or_default(),
     };
 
     // The supervision tick runs on a fixed deadline, checked on EVERY wake-up.
@@ -522,6 +526,9 @@ pub fn run_tray() -> ExitCode {
                 }
                 PanelMsg::SetTheme { theme: t } => {
                     theme = sanitize_theme(t);
+                    if let Some(p) = panel.as_ref() {
+                        p.set_theme(&theme);
+                    }
                 }
                 PanelMsg::Resize { height } => {
                     if let Some(p) = panel.as_mut() {
@@ -805,42 +812,10 @@ fn open_logs(path: &Path) {
     spawn_and_reap(cmd);
 }
 
-/// A hand-rasterized 32×32 alpha mask of the canonical Saffev recorder mark.
-/// `#` is fully opaque, `+` is the antialiased edge, and spaces are clear.
-const STATUS_ICON_MASK: [&str; 32] = [
-    "                                ",
-    "          ++++++++++++          ",
-    "        +##############+        ",
-    "       ##################       ",
-    "      +##################+      ",
-    "      ####################      ",
-    "      ####################      ",
-    "      ####################      ",
-    "     +####################+     ",
-    "     +#############+++####+     ",
-    "     +############+    ###+     ",
-    "     +############ +##++##+     ",
-    "     ############++#### +##     ",
-    "     ############+###### ##     ",
-    "    +###########+#######+ ++++  ",
-    "      +#########+########+      ",
-    "  +++++ #######+###########+++  ",
-    "    +###+######+###########+    ",
-    "     ###++####++###########     ",
-    "     ####++##++############     ",
-    "     +####    ############+     ",
-    "     +#####+++############+     ",
-    "     +####################+     ",
-    "     +####################+     ",
-    "      ####################      ",
-    "      ####################      ",
-    "      ####################      ",
-    "      +##################+      ",
-    "       ##################       ",
-    "        +##############+        ",
-    "          ++++++++++++          ",
-    "                                ",
-];
+/// The Night Moth at 2× for the status item, generated from the shared SVG.
+const STATUS_ICON_SIZE: usize = 32;
+const STATUS_ICON_ALPHA: &[u8; STATUS_ICON_SIZE * STATUS_ICON_SIZE] =
+    include_bytes!("../../packaging/tray/saffev-status-alpha.bin");
 
 /// What the status item shows: the three states of the menu-bar glyph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -877,32 +852,27 @@ fn status_icon_rgba(glyph: Glyph) -> Vec<u8> {
     } else {
         (17, 118, 110)
     };
-    // The attention dot: centre, filled radius, cleared ring radius (px).
-    let (cx, cy, dot_r, gap_r) = (26.0f32, 6.0f32, 4.0f32, 6.5f32);
-    let mut rgba = Vec::with_capacity(32 * 32 * 4);
-    for (y, row) in STATUS_ICON_MASK.iter().enumerate() {
-        for (x, px) in row.bytes().enumerate() {
-            let base_alpha: u8 = match px {
-                b'#' => 255,
-                b'+' => 128,
-                _ => 0,
-            };
-            let mut alpha = match glyph {
-                Glyph::Paused => ((base_alpha as u16 * 112) / 255) as u8,
-                _ => base_alpha,
-            };
-            if glyph == Glyph::NeedsYou {
-                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-                if d <= dot_r {
-                    alpha = 255;
-                } else if d <= dot_r + 1.0 {
-                    alpha = 128; // antialiased dot edge
-                } else if d <= gap_r {
-                    alpha = 0;
-                }
+    // Tuck the alert above the right wing and preserve a clear gap around it.
+    let (cx, cy, dot_r, gap_r) = (27.0f32, 5.0f32, 3.0f32, 5.0f32);
+    let mut rgba = Vec::with_capacity(STATUS_ICON_ALPHA.len() * 4);
+    for (index, &base_alpha) in STATUS_ICON_ALPHA.iter().enumerate() {
+        let mut alpha = match glyph {
+            Glyph::Paused => ((base_alpha as u16 * 112) / 255) as u8,
+            _ => base_alpha,
+        };
+        if glyph == Glyph::NeedsYou {
+            let x = index % STATUS_ICON_SIZE;
+            let y = index / STATUS_ICON_SIZE;
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            if d <= dot_r {
+                alpha = 255;
+            } else if d <= dot_r + 1.0 {
+                alpha = 128;
+            } else if d <= gap_r {
+                alpha = 0;
             }
-            rgba.extend_from_slice(&[rgb.0, rgb.1, rgb.2, alpha]);
         }
+        rgba.extend_from_slice(&[rgb.0, rgb.1, rgb.2, alpha]);
     }
     rgba
 }
@@ -910,7 +880,12 @@ fn status_icon_rgba(glyph: Glyph) -> Vec<u8> {
 /// The canonical Saffev mark for the status item. On macOS this is installed
 /// as a template image so AppKit supplies the correct menu-bar foreground.
 fn status_icon(glyph: Glyph) -> Icon {
-    Icon::from_rgba(status_icon_rgba(glyph), 32, 32).expect("valid icon")
+    Icon::from_rgba(
+        status_icon_rgba(glyph),
+        STATUS_ICON_SIZE as u32,
+        STATUS_ICON_SIZE as u32,
+    )
+    .expect("valid icon")
 }
 
 // ----- Open at Login (a per-user LaunchAgent) -----
@@ -1065,11 +1040,15 @@ mod tests {
 
     #[test]
     fn status_icon_is_the_canonical_transparent_mark() {
-        assert!(STATUS_ICON_MASK.iter().all(|row| row.len() == 32));
         let running = status_icon_rgba(Glyph::Recording);
         let stopped = status_icon_rgba(Glyph::Paused);
         assert_eq!(running.len(), 32 * 32 * 4);
         assert_eq!(running[3], 0, "top-left must stay transparent");
+        assert_eq!(
+            running[(16 * STATUS_ICON_SIZE + 16) * 4 + 3],
+            0,
+            "central spark stays clear"
+        );
         let running_alpha: u32 = running.iter().skip(3).step_by(4).map(|a| *a as u32).sum();
         let stopped_alpha: u32 = stopped.iter().skip(3).step_by(4).map(|a| *a as u32).sum();
         assert!(running_alpha > 0);
@@ -1084,13 +1063,13 @@ mod tests {
         let solid = status_icon_rgba(Glyph::Recording);
         let alert = status_icon_rgba(Glyph::NeedsYou);
         let alpha = |v: &[u8], x: usize, y: usize| v[(y * 32 + x) * 4 + 3];
-        assert_eq!(alpha(&alert, 26, 6), 255, "the dot's centre is opaque");
+        assert_eq!(alpha(&alert, 27, 5), 255, "the dot's centre is opaque");
         assert_eq!(
-            alpha(&alert, 26, 0),
+            alpha(&alert, 27, 0),
             0,
             "a clear ring separates the dot from the mark"
         );
-        // Away from the corner the glyph is the plain mark.
+        // The body and far wing keep the normal mark.
         for (x, y) in [(5, 16), (16, 16), (10, 24)] {
             assert_eq!(alpha(&alert, x, y), alpha(&solid, x, y));
         }

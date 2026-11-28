@@ -305,19 +305,29 @@ pub async fn report(cli: &Cli, days: u32, out: Option<&std::path::Path>) -> Resu
     Ok(())
 }
 
-/// `saffev backup [--out DIR] [--full]` — write an encrypted backup folder
-/// under the export destination. See [`crate::backup`]: the first backup is a
-/// full `VACUUM INTO` snapshot (safe while the daemon runs); later ones are
-/// incremental links holding only what changed. The key stays in the OS
-/// keychain, never in the folder; each folder's README says how to carry it.
+/// `saffev backup [--out DIR | --icloud] [--full]` — write an encrypted backup folder
+/// under the configured backup destination (or iCloud Drive with `--icloud`). See
+/// [`crate::backup`]: the first backup is a full `VACUUM INTO` snapshot (safe while
+/// the daemon runs); later ones are incremental links holding only what changed.
+/// The key stays in the OS keychain, never in the folder; each folder's README says
+/// how to carry it.
 pub async fn backup(
     cli: &Cli,
     out: Option<std::path::PathBuf>,
+    icloud: bool,
     full: bool,
     print_dir: bool,
 ) -> Result<()> {
     let p = painter(cli);
     let cfg = load_config(cli).await;
+    let out = if icloud {
+        let dir = tokio::task::spawn_blocking(crate::backup::ensure_icloud_backup_dir)
+            .await
+            .map_err(|e| crate::Error::Store(format!("iCloud backup check failed: {e}")))??;
+        Some(dir)
+    } else {
+        out
+    };
     let store = crate::store::Store::open(&cfg.db_path()).await?;
     let req = if full {
         crate::backup::Request::Full

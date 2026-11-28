@@ -24,9 +24,13 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Logical panel width: a 380px card plus a 16px transparent margin each side
-/// that carries the drop shadow (the window has no native shadow).
-pub const PANEL_WIDTH: f64 = 412.0;
+/// Logical panel width: the card itself. The window is the card — macOS draws
+/// its shadow and a frosted material behind the transparent webview — so the
+/// page carries no shadow margin of its own.
+pub const PANEL_WIDTH: f64 = 380.0;
+/// Corner radius of the card; the material behind the webview is clipped to it
+/// (and so is the native shadow, which follows the window's opaque area).
+pub const PANEL_RADIUS: f64 = 16.0;
 /// The page asks for its content height; these bound what the host grants.
 pub const PANEL_MIN_HEIGHT: f64 = 320.0;
 pub const PANEL_MAX_HEIGHT: f64 = 780.0;
@@ -80,7 +84,7 @@ pub enum PanelMsg {
         #[serde(default)]
         theme: String,
     },
-    /// The page's content height (logical px, including the shadow margin).
+    /// The page's content height (logical px).
     Resize {
         height: f64,
     },
@@ -130,7 +134,11 @@ pub fn sanitize_reveal_path(path: &str) -> Option<std::path::PathBuf> {
     if !p.is_dir() {
         return None;
     }
-    if !p.join("manifest.json").is_file() && !p.join("saffev.db").is_file() {
+    let manifest = p.join("manifest.json");
+    let full_db = p.join("saffev.db");
+    let has_manifest = manifest.is_file() || crate::backup::is_evicted_file(&manifest);
+    let has_db = full_db.is_file() || crate::backup::is_evicted_file(&full_db);
+    if !has_manifest && !has_db {
         return None;
     }
     Some(p.to_path_buf())
@@ -214,6 +222,10 @@ pub struct HostState {
     pub theme: String,
     /// The user's home directory, so the page can print `~/…` paths.
     pub home_dir: String,
+    /// What macOS draws behind the page: `glass` (Liquid Glass, macOS 26+),
+    /// `vibrancy` (the menu material on older systems) or `` (nothing — the
+    /// page paints its own opaque card).
+    pub material: String,
 }
 
 /// Only the three values the pages understand; anything else means "OS".
@@ -259,6 +271,7 @@ mod imp {
     /// Shown while the service is down. Self-contained (inline CSS, no
     /// requests) so it renders with nothing listening.
     const OFFLINE_HTML: &str = include_str!("tray_panel_offline.html");
+    const BRAND_MARK: &str = include_str!("../../studio-web/brand-mark.svg");
 
     /// Clicking the status item while the panel is open first blurs (hides) it,
     /// then delivers the click; a click this soon after a hide means "close",
@@ -296,6 +309,36 @@ mod imp {
         probe_ok: Arc<AtomicBool>,
         /// A probe is in flight (at most one at a time).
         probe_busy: Arc<AtomicBool>,
+        /// `glass` | `vibrancy` | `` — see [`HostState::material`].
+        material: &'static str,
+    }
+
+    /// Put the system material behind the transparent webview, clipped to the
+    /// card's radius: Liquid Glass where AppKit has it (macOS 26+), else the
+    /// classic menu material. Either failing leaves the page to paint an
+    /// opaque card — the panel works the same, it is just not translucent.
+    fn apply_material(window: &Window) -> &'static str {
+        use window_vibrancy::{
+            apply_liquid_glass, apply_vibrancy, LiquidGlassOptions, NSGlassEffectViewStyle,
+            NSVisualEffectMaterial, NSVisualEffectState,
+        };
+        let glass = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular).radius(PANEL_RADIUS);
+        match apply_liquid_glass(window, glass) {
+            Ok(()) => return "glass",
+            Err(e) => tracing::debug!("menu-bar panel: no Liquid Glass ({e}); trying vibrancy"),
+        }
+        match apply_vibrancy(
+            window,
+            NSVisualEffectMaterial::Menu,
+            Some(NSVisualEffectState::Active),
+            Some(PANEL_RADIUS),
+        ) {
+            Ok(()) => "vibrancy",
+            Err(e) => {
+                tracing::warn!("menu-bar panel: no material behind the panel: {e}");
+                ""
+            }
+        }
     }
 
     impl Panel {
@@ -316,7 +359,9 @@ mod imp {
                 .with_resizable(false)
                 .with_visible(false)
                 .with_visible_on_all_workspaces(true)
-                .with_has_shadow(false)
+                // Native shadow: it follows the window's opaque area, i.e. the
+                // material's rounded rect (or the page's card if there is none).
+                .with_has_shadow(true)
                 .with_inner_size(LogicalSize::new(PANEL_WIDTH, PANEL_DEFAULT_HEIGHT))
                 .build(target)
                 .map_err(|e| tracing::warn!("menu-bar panel: window failed: {e}"))
@@ -362,6 +407,8 @@ mod imp {
                 .map_err(|e| tracing::warn!("menu-bar panel: webview failed: {e}"))
                 .ok()?;
 
+            let material = apply_material(&window);
+
             Some(Self {
                 window,
                 webview,
@@ -376,7 +423,27 @@ mod imp {
                 studio_port,
                 probe_ok: Arc::new(AtomicBool::new(false)),
                 probe_busy: Arc::new(AtomicBool::new(false)),
+                material,
             })
+        }
+
+        /// What [`apply_material`] managed to put behind the page.
+        pub fn material(&self) -> &'static str {
+            self.material
+        }
+
+        /// The viewer's explicit Light / Dark choice (or `` = follow the OS).
+        /// The material renders in the window's appearance, so a page forced to
+        /// dark on a light system must take the glass with it. Menu-bar-only
+        /// app: the appearance is app-wide, which also keeps the folder picker
+        /// consistent with the panel.
+        pub fn set_theme(&self, theme: &str) {
+            use tao::window::Theme;
+            self.window.set_theme(match theme {
+                "light" => Some(Theme::Light),
+                "dark" => Some(Theme::Dark),
+                _ => None,
+            });
         }
 
         pub fn is_visible(&self) -> bool {
@@ -538,7 +605,8 @@ mod imp {
             self.page = Page::Offline;
             self.studio_loaded.store(false, Ordering::Relaxed);
             self.last_load = Some(Instant::now());
-            if let Err(e) = self.webview.load_html(OFFLINE_HTML) {
+            let html = OFFLINE_HTML.replace("<!-- SAFFEV_BRAND_MARK -->", BRAND_MARK);
+            if let Err(e) = self.webview.load_html(&html) {
                 tracing::debug!("menu-bar panel: load_html failed: {e}");
             }
         }
@@ -663,6 +731,10 @@ mod stub {
             self.pinned = pinned;
         }
         pub fn set_height(&mut self, _requested: f64) {}
+        pub fn material(&self) -> &'static str {
+            ""
+        }
+        pub fn set_theme(&self, _theme: &str) {}
         pub fn sync(&mut self, _running: bool) {}
         pub fn push_state(&self, _state: &HostState) {}
         pub fn mark_ready(&mut self) {}
@@ -774,6 +846,34 @@ mod tests {
             sanitize_reveal_path(file.to_str().unwrap()),
             None,
             "directories only"
+        );
+
+        // iCloud Drive paths (spaces + `com~apple~CloudDocs` in parent) work,
+        // both when materialized and when manifest.json is evicted (`.icloud`).
+        let icloud_good = base
+            .join("Library")
+            .join("Mobile Documents")
+            .join("com~apple~CloudDocs")
+            .join("Saffev")
+            .join("Saffev-Backup-20261128-120000");
+        std::fs::create_dir_all(&icloud_good).unwrap();
+        std::fs::write(icloud_good.join("manifest.json"), b"{}").unwrap();
+        assert_eq!(
+            sanitize_reveal_path(icloud_good.to_str().unwrap()),
+            Some(icloud_good.clone())
+        );
+
+        let icloud_evicted = base
+            .join("Library")
+            .join("Mobile Documents")
+            .join("com~apple~CloudDocs")
+            .join("Saffev")
+            .join("Saffev-Backup-20261128-130000");
+        std::fs::create_dir_all(&icloud_evicted).unwrap();
+        std::fs::write(icloud_evicted.join(".manifest.json.icloud"), b"placeholder").unwrap();
+        assert_eq!(
+            sanitize_reveal_path(icloud_evicted.to_str().unwrap()),
+            Some(icloud_evicted)
         );
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -919,11 +1019,13 @@ mod tests {
             pinned: true,
             theme: "dark".into(),
             home_dir: "/Users/x".into(),
+            material: "glass".into(),
         };
         let js = s.script();
         assert!(js.starts_with("window.__saffevHost&&"));
         assert!(js.contains("\"studioUrl\":\"http://localhost:7100\""));
         assert!(js.contains("\"loginEnabled\":false"));
         assert!(js.contains("\"pinned\":true"));
+        assert!(js.contains("\"material\":\"glass\""));
     }
 }

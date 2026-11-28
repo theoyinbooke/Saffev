@@ -1,79 +1,91 @@
 /* =============================================================================
-   Studio Design Tokens — "Saffev Design System" (warm paper / warm ink)
-   Source of truth for the web Studio.
+   Studio Design Tokens — Saffev, Apple-native
+   Source of truth for the web Studio, shared in spirit with the menu-bar panel
+   (menubar.css) so the two read as one product.
 
-   A quiet, exact language for watching local AI. The product lives almost
-   entirely on a warm neutral ramp; colour is rationed and only ever carries
-   meaning. Structure comes from rules and whitespace, not shadows — one soft
-   elevation is reserved for things that float (drawer, dropdown, modal).
+   The language of a Mac app, not a web dashboard:
+   - the system font (SF Pro) at macOS sizes; SF Mono only for code;
+   - window greys with white "modules" that lift off them by a hairline, not a
+     border; colour is rationed and always means something:
+       teal  = you can click it / it is in progress (Saffev's accent),
+       green = recording, nothing else,
+       amber = needs you soon, red = a leak, a failure, a broken chain;
+   - the bare Saffev moth in brand teal (#11766E light, #5CC4B3 dark).
 
    Behaviour:
    - Default follows the OS colour scheme (prefers-color-scheme).
    - [data-theme="light"|"dark"] on <html> forces a mode.
 
-   Fonts: self-hosted Geist + Geist Mono woff2 via fonts.css (no CDN) — the tool
-   ships on-device and never calls a font host.
+   Fonts are the system's own (no download, nothing leaves the device).
    ============================================================================= */
 
 /* ---- LIGHT (default) ------------------------------------------------------ */
 :root {
-  /* surfaces & lines — warm paper */
-  --bg:            #F5F0E8;  /* paper — app canvas */
-  --surface:       #FFFFFF;  /* raised — cards, panels */
-  --surface-2:     #FBF8F2;  /* soft — nested surfaces, soft panels */
-  --surface-3:     #EFE9DE;  /* sunken — hover/press tint, segmented bg, port fields */
-  --border:        #E6E0D5;  /* hair — card/input borders */
-  --line:          #D8D1C4;  /* rule — stronger separators */
-  --divider:       #EEE7DB;  /* row hairline in tables/lists */
+  /* surfaces & lines — macOS window greys */
+  --bg:            #F5F5F7;  /* window — app canvas */
+  --sidebar:       #ECECEF;  /* source list */
+  --surface:       #FFFFFF;  /* module — cards, panels */
+  --surface-2:     #F7F7F9;  /* soft — nested surfaces */
+  --surface-3:     rgba(120,120,128,.12);  /* fill — hover, segmented track, wells */
+  --border:        rgba(60,60,67,.14);     /* hairline */
+  --line:          rgba(60,60,67,.2);      /* stronger separator / control edge */
+  --divider:       rgba(60,60,67,.12);     /* row hairline */
+  --rule:          var(--line);
 
-  /* brand green — the live path (actions, healthy, the number to notice) */
-  --brand:         #11766E;  /* accent — text, dots, active nav, the live path */
-  --brand-fill:    #11766E;  /* solid button fill (same in dark — stays green) */
-  --brand-soft:    #DDEDEB;  /* accent tint — active-nav fill, soft chips */
-  --brand-press:   #0E655E;  /* pressed / emphasis */
-  --on-brand:      #FFFFFF;  /* text/icon on a filled brand surface */
+  /* Saffev teal — the accent: buttons, switches, links, selection, progress */
+  --brand:         #0B6F64;  /* teal text — links, active text (6:1 on white) */
+  --brand-fill:    #0F8A7C;  /* teal fill — holds white text like systemBlue */
+  --brand-soft:    rgba(15,138,124,.11);
+  --brand-press:   #0A5F56;
+  --on-brand:      #FFFFFF;
+  --logo:          #11766E;  /* the moth on light backgrounds */
 
-  /* signals — three quiet meanings, each a solid + a tint */
-  --safe:          #11766E;  --safe-soft:   #DDEDEB;  /* healthy · ok · pass (= brand) */
-  --warn:          #B0821F;  --warn-soft:   #F3E6C9;  /* attention · slow · dry-run */
-  --danger:        #BD564E;  --danger-soft: #F5DDD7;  /* finding · PII · failed */
-  --gold:          #B0821F;  --gold-soft:   #F3E6C9;  /* secondary accent (folds into amber) */
+  /* signals — text-safe colours for words, solids for dots and fills */
+  --recording:     #34C759;  /* green means recording, and nothing else */
+  --safe:          #0B6F64;  --safe-soft:   rgba(15,138,124,.11);
+  --warn:          #B45309;  --warn-soft:   rgba(255,149,0,.12);  --warn-solid: #FF9500;
+  --danger:        #D70015;  --danger-soft: rgba(255,59,48,.1);   --danger-solid: #FF3B30;
+  --gold:          #B45309;  --gold-soft:   rgba(255,149,0,.12);
 
-  /* text — warm ink */
-  --text:          #1C1A16;  /* ink — primary content, headings, values */
-  --text-2:        #6F6A60;  /* second — supporting text, labels */
-  --text-3:        #9A9388;  /* muted — metadata, placeholders, disabled */
+  /* text — label / secondaryLabel / tertiaryLabel (all pass 4.5:1) */
+  --text:          #1D1D1F;
+  --text-1:        #1D1D1F;
+  --text-2:        #57575D;
+  --text-3:        #6E6E73;
 
-  /* terminal surface (always dark, both themes) */
-  --terminal:      #1C1813;
+  /* code surface */
+  --code:          rgba(120,120,128,.08);
+  --terminal:      #1C1C1E;
 
-  /* shape — crisp corners (8px default) */
+  /* shape — Mac radii: modules 12, controls capsule, small wells 6 */
   --r-sm:  6px;  --r-md: 8px;  --r-lg: 12px;  --r-xl: 16px;  --r-full: 999px;
 
   /* spacing — 4px base */
   --space-xs: 4px;  --space-sm: 8px;  --space-md: 16px;
   --space-lg: 24px; --space-xl: 48px; --space-xxl: 80px;
 
-  /* elevation — one soft shadow for floating things; cards use rules, not shadow */
-  --shadow:    0 12px 34px -14px rgba(28,26,22,.28);
-  --shadow-sm: 0 1px 2px rgba(28,26,22,.10);
-  --ring:      0 0 0 3px rgba(17,118,110,.22);
+  /* elevation — modules lift by a hairline; one real shadow for floating UI */
+  --edge:      0 0 0 .5px rgba(0,0,0,.07), 0 1px 2px rgba(0,0,0,.05);
+  --shadow:    0 18px 40px -16px rgba(0,0,0,.28), 0 0 0 .5px rgba(0,0,0,.1);
+  --shadow-sm: 0 0 0 .5px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.12);
+  --btn-edge:  0 0 0 .5px rgba(0,0,0,.16), 0 .5px 1.5px rgba(0,0,0,.1);
+  --btn:       #FFFFFF;
+  --seg-on:    #FFFFFF;
+  --switch-off: rgba(120,120,128,.22);
+  --ring:      0 0 0 3px rgba(15,138,124,.28);
 
-  /* type — Geist for everything you read; Geist Mono for the data */
-  --font-display: "Geist", system-ui, -apple-system, sans-serif;
-  --font-body:    "Geist", system-ui, -apple-system, sans-serif;
-  --font-mono:    "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* chart series: teal · orange · purple · indigo · pink · grey (fills) */
+  --c1: #0F8A7C;  --c2: #FF9500;  --c3: #AF52DE;  --c4: #5856D6;  --c5: #FF2D55;  --c6: #A1A1A6;
 
-  /* type scale */
-  --fs-display-xl: 3.2rem;   --fs-display: 2.0rem;   --fs-h3: 1.125rem;
-  --fs-body: 0.9375rem;      --fs-small: 0.8125rem;  --fs-data: 0.8125rem;
-  --fs-label: 0.6875rem;     /* mono, uppercase, .16em tracking */
+  /* type — the system font; SF Mono only where it is code */
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
+  --font-body:    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --font-mono:    ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* atmosphere washes — soft corner glows on the canvas (top-right brand,
-     top-left amber). Subtle on paper; stronger in dark to lift the surface off
-     pure black. Applied on the body background-image (must not lower contrast). */
-  --wash-brand: color-mix(in oklab, var(--brand) 8%, transparent);
-  --wash-gold:  color-mix(in oklab, var(--gold) 9%, transparent);
+  /* type scale (html is 14px): 26 large title · 17 title · 13 body · 11 caption */
+  --fs-display-xl: 2.3rem;   --fs-display: 1.86rem;  --fs-h3: 1.07rem;
+  --fs-body: 0.93rem;        --fs-small: 0.86rem;    --fs-data: 0.86rem;
+  --fs-label: 0.79rem;       /* small semibold, sentence case — never all caps */
 
   color-scheme: light;
 }
@@ -81,36 +93,54 @@
 /* ---- DARK (auto via OS, unless [data-theme="light"] forces light) --------- */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg:        #161310;  --surface:    #1A1610;  --surface-2: #201B15;  --surface-3: #272118;
-    --border:    #2C261E;  --line:       #342D23;  --divider:   #241F18;
-    --brand:     #5CC4B3;  --brand-fill: #11766E;  --brand-soft:#16332E;  --brand-press:#7FD6C6;  --on-brand: #FFFFFF;
-    --safe:      #5CC4B3;  --safe-soft:  #16332E;
-    --warn:      #D7A24E;  --warn-soft:  #38301D;
-    --danger:    #E08A80;  --danger-soft:#3A231F;
-    --gold:      #D7A24E;  --gold-soft:  #38301D;
-    --text:      #F1EBE0;  --text-2:     #B3AA9A;  --text-3:    #7E7566;
-    --shadow:    0 16px 38px -14px rgba(0,0,0,.66);
-    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
-    --ring:      0 0 0 3px rgba(92,196,179,.30);
-    --wash-brand: color-mix(in oklab, var(--brand) 20%, transparent);
-    --wash-gold:  color-mix(in oklab, var(--gold) 15%, transparent);
+    --bg:        #1E1E20;  --sidebar:  #28282A;  --surface:   #2A2A2D;  --surface-2: #303033;
+    --surface-3: rgba(120,120,128,.26);
+    --border:    rgba(255,255,255,.1);  --line: rgba(255,255,255,.16);  --divider: rgba(255,255,255,.08);
+    --brand:     #5CC4B3;  --brand-fill: #149484;  --brand-soft: rgba(92,196,179,.14);  --brand-press: #7FD6C6;  --on-brand: #FFFFFF;
+    --logo:      #5CC4B3;
+    --recording: #30D158;
+    --safe:      #5CC4B3;  --safe-soft:   rgba(92,196,179,.14);
+    --warn:      #FFB340;  --warn-soft:   rgba(255,159,10,.14);  --warn-solid: #FF9F0A;
+    --danger:    #FF6961;  --danger-soft: rgba(255,69,58,.14);   --danger-solid: #FF453A;
+    --gold:      #FFB340;  --gold-soft:   rgba(255,159,10,.14);
+    --text:      #F2F2F5;  --text-1: #F2F2F5;  --text-2: #B4B4BA;  --text-3: #8E8E93;
+    --code:      rgba(255,255,255,.06);
+    --edge:      inset 0 0 0 .5px rgba(255,255,255,.07);
+    --shadow:    0 20px 44px -16px rgba(0,0,0,.7), 0 0 0 .5px rgba(255,255,255,.1);
+    --shadow-sm: inset 0 .5px 0 rgba(255,255,255,.12), 0 1px 3px rgba(0,0,0,.3);
+    --btn-edge:  inset 0 .5px 0 rgba(255,255,255,.1), 0 0 0 .5px rgba(0,0,0,.35);
+    --btn:       rgba(255,255,255,.12);
+    --seg-on:    rgba(255,255,255,.22);
+    --switch-off: rgba(120,120,128,.4);
+    --ring:      0 0 0 3px rgba(92,196,179,.32);
+    --c1: #3FB8A5;  --c2: #FF9F0A;  --c3: #BF5AF2;  --c4: #7D7AFF;  --c5: #FF375F;  --c6: #8E8E93;
     color-scheme: dark;
   }
 }
 
 /* ---- DARK (forced) -------------------------------------------------------- */
 :root[data-theme="dark"] {
-  --bg:        #161310;  --surface:    #1A1610;  --surface-2: #201B15;  --surface-3: #272118;
-  --border:    #2C261E;  --line:       #342D23;  --divider:   #241F18;
-  --brand:     #5CC4B3;  --brand-fill: #11766E;  --brand-soft:#16332E;  --brand-press:#7FD6C6;  --on-brand: #FFFFFF;
-  --safe:      #5CC4B3;  --safe-soft:  #16332E;
-  --warn:      #D7A24E;  --warn-soft:  #38301D;
-  --danger:    #E08A80;  --danger-soft:#3A231F;
-  --gold:      #D7A24E;  --gold-soft:  #38301D;
-  --text:      #F1EBE0;  --text-2:     #B3AA9A;  --text-3:    #7E7566;
-  --shadow:    0 16px 38px -14px rgba(0,0,0,.66);
-  --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
-  --ring:      0 0 0 3px rgba(92,196,179,.30);
+  --bg:        #1E1E20;  --sidebar:  #28282A;  --surface:   #2A2A2D;  --surface-2: #303033;
+  --surface-3: rgba(120,120,128,.26);
+  --border:    rgba(255,255,255,.1);  --line: rgba(255,255,255,.16);  --divider: rgba(255,255,255,.08);
+  --brand:     #5CC4B3;  --brand-fill: #149484;  --brand-soft: rgba(92,196,179,.14);  --brand-press: #7FD6C6;  --on-brand: #FFFFFF;
+  --logo:      #5CC4B3;
+  --recording: #30D158;
+  --safe:      #5CC4B3;  --safe-soft:   rgba(92,196,179,.14);
+  --warn:      #FFB340;  --warn-soft:   rgba(255,159,10,.14);  --warn-solid: #FF9F0A;
+  --danger:    #FF6961;  --danger-soft: rgba(255,69,58,.14);   --danger-solid: #FF453A;
+  --gold:      #FFB340;  --gold-soft:   rgba(255,159,10,.14);
+  --text:      #F2F2F5;  --text-1: #F2F2F5;  --text-2: #B4B4BA;  --text-3: #8E8E93;
+  --code:      rgba(255,255,255,.06);
+  --edge:      inset 0 0 0 .5px rgba(255,255,255,.07);
+  --shadow:    0 20px 44px -16px rgba(0,0,0,.7), 0 0 0 .5px rgba(255,255,255,.1);
+  --shadow-sm: inset 0 .5px 0 rgba(255,255,255,.12), 0 1px 3px rgba(0,0,0,.3);
+  --btn-edge:  inset 0 .5px 0 rgba(255,255,255,.1), 0 0 0 .5px rgba(0,0,0,.35);
+  --btn:       rgba(255,255,255,.12);
+  --seg-on:    rgba(255,255,255,.22);
+  --switch-off: rgba(120,120,128,.4);
+  --ring:      0 0 0 3px rgba(92,196,179,.32);
+  --c1: #3FB8A5;  --c2: #FF9F0A;  --c3: #BF5AF2;  --c4: #7D7AFF;  --c5: #FF375F;  --c6: #8E8E93;
   color-scheme: dark;
 }
 
@@ -122,15 +152,9 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   transition: background .35s ease, color .35s ease;
-  /* soft corner glows — a warm green at top-right, amber at top-left. Fixed to
-     the viewport so they stay in the corners as content scrolls. */
-  background-image:
-    radial-gradient(1000px 500px at 92% -10%, var(--wash-brand), transparent 68%),
-    radial-gradient(880px 460px at -6% 6%, var(--wash-gold), transparent 66%);
-  background-attachment: fixed;
 }
-::selection { background: color-mix(in oklab, var(--brand) 18%, transparent); }
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.num  { font-family: var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+::selection { background: color-mix(in oklab, var(--brand-fill) 22%, transparent); }
+.mono { font-family: var(--font-body); font-variant-numeric: tabular-nums; }
+.num  { font-family: var(--font-display); font-variant-numeric: tabular-nums; }
 :where(a, button, input, [tabindex]):focus-visible { outline: none; box-shadow: var(--ring); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

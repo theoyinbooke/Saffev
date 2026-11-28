@@ -14,15 +14,20 @@
 //!   unchanged via a bounded, drop-oldest tee for logging.
 //! - **Metadata-only by default.** Raw payloads are stored only behind an
 //!   explicit opt-in (`payload_storage`).
-//! - **Nothing leaves the device**, with exactly two named exceptions, both
+//! - **Nothing leaves the device**, with exactly three named exceptions, all
 //!   opt-in or content-free:
 //!   1. The update check, which contacts GitHub release metadata only (a version
 //!      number and an installer asset) and never sends user or content data.
 //!   2. The optional AI summary (`agents::codex_server`), which sends a session's
 //!      text to OpenAI through the user's own Codex sign-in. It is **off by
 //!      default** and runs **only on an explicit click**. This is the one path
-//!      where user content is transmitted, and it must stay loudly labelled
-//!      wherever it is offered.
+//!      where plaintext user content is transmitted, and it must stay loudly
+//!      labelled wherever it is offered.
+//!   3. Opt-in client-side encrypted backups to iCloud Drive (`backup.destination
+//!      = "icloud"` or `saffev backup --icloud`). Saffev itself makes zero network
+//!      calls — it writes SQLCipher-encrypted database files locally into the
+//!      user's macOS iCloud Drive `Saffev` folder, and macOS syncs only the
+//!      ciphertext while the database encryption key stays in the OS Keychain.
 //!
 //!   No other network call is permitted except to the local engine.
 //!

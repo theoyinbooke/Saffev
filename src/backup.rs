@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::Config;
+use crate::config::{BackupDestination, Config};
 use crate::store::{BackupCursor, RestoreStats, Store, WriteOp};
 use crate::{Error, Result};
 
@@ -53,6 +53,203 @@ pub const DELTA_DB_FILE: &str = "delta.db";
 /// Manifest format version.
 const FORMAT: u32 = 1;
 
+/// Environment override for the macOS iCloud Drive root (for deterministic tests
+/// on any OS/CI). When set and non-empty, Saffev treats this directory as the
+/// iCloud Drive root and stores backups under `<root>/Saffev`.
+pub const ICLOUD_DRIVE_ROOT_ENV: &str = "SAFFEV_ICLOUD_DRIVE_ROOT";
+/// Dedicated subfolder created inside iCloud Drive once the root is confirmed.
+pub const ICLOUD_SUBFOLDER: &str = "Saffev";
+/// Relative path from `$HOME` to the standard macOS iCloud Drive root.
+pub const ICLOUD_REL_PATH: &str = "Library/Mobile Documents/com~apple~CloudDocs";
+
+/// Availability and paths for macOS iCloud Drive backup destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IcloudStatus {
+    pub available: bool,
+    pub root_path: Option<PathBuf>,
+    pub backup_dir: Option<PathBuf>,
+    pub reason: Option<String>,
+}
+
+/// Active iCloud Drive root directory: `SAFFEV_ICLOUD_DRIVE_ROOT` when set and
+/// non-empty, otherwise `~/Library/Mobile Documents/com~apple~CloudDocs` on
+/// macOS, and `None` on other platforms.
+pub fn icloud_drive_root() -> Option<PathBuf> {
+    if let Some(raw) = std::env::var_os(ICLOUD_DRIVE_ROOT_ENV) {
+        if !raw.is_empty() {
+            return Some(PathBuf::from(raw));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some(crate::agents::home().join(ICLOUD_REL_PATH))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Dedicated iCloud Drive backup directory (`<iCloud Drive>/Saffev`).
+pub fn icloud_backup_dir() -> PathBuf {
+    icloud_drive_root()
+        .unwrap_or_else(|| crate::agents::home().join(ICLOUD_REL_PATH))
+        .join(ICLOUD_SUBFOLDER)
+}
+
+/// Probe whether iCloud Drive is available for backups.
+pub fn icloud_status() -> IcloudStatus {
+    let Some(root) = icloud_drive_root() else {
+        return IcloudStatus {
+            available: false,
+            root_path: None,
+            backup_dir: None,
+            reason: None,
+        };
+    };
+    let available = root.is_dir();
+    let reason = (!available)
+        .then(|| "Sign in to iCloud and enable iCloud Drive in System Settings".to_string());
+    let backup_dir = Some(root.join(ICLOUD_SUBFOLDER));
+    IcloudStatus {
+        available,
+        root_path: Some(root),
+        backup_dir,
+        reason,
+    }
+}
+
+/// True when `path` lies inside the active iCloud Drive root (or references
+/// macOS's `Library/Mobile Documents/com~apple~CloudDocs` path).
+pub fn is_icloud_path(path: &Path) -> bool {
+    let lossy = path.to_string_lossy();
+    if lossy.contains(ICLOUD_REL_PATH)
+        || lossy.contains("Library\\Mobile Documents\\com~apple~CloudDocs")
+    {
+        return true;
+    }
+    let Some(root) = icloud_drive_root() else {
+        return false;
+    };
+    if path.starts_with(&root) {
+        return true;
+    }
+    if let Ok(canon_root) = root.canonicalize() {
+        if let Ok(canon_path) = path.canonicalize() {
+            if canon_path.starts_with(&canon_root) {
+                return true;
+            }
+        } else {
+            // Path may not exist yet (e.g. `.../Saffev` before first backup);
+            // check the nearest existing ancestor.
+            let mut anc = path.parent();
+            while let Some(a) = anc {
+                if let Ok(canon_a) = a.canonicalize() {
+                    return canon_a.starts_with(&canon_root);
+                }
+                anc = a.parent();
+            }
+        }
+    }
+    false
+}
+
+/// Translate `PermissionDenied` on macOS (or iCloud paths) into an actionable
+/// TCC Files & Folders guidance error.
+pub(crate) fn translate_permission_err(e: std::io::Error, path: &Path) -> Error {
+    if e.kind() == std::io::ErrorKind::PermissionDenied
+        && (cfg!(target_os = "macos") || is_icloud_path(path))
+    {
+        return Error::Store(format!(
+            "macOS denied access to {} — grant permission in System Settings → Privacy & Security → Files & Folders → Saffev ({e})",
+            path.display()
+        ));
+    }
+    Error::Io(e)
+}
+
+/// Confirm the iCloud Drive root exists (never fabricating `com~apple~CloudDocs`
+/// into thin air) and ensure the dedicated `Saffev` subfolder exists inside it.
+pub fn ensure_icloud_backup_dir() -> Result<PathBuf> {
+    let Some(root) = icloud_drive_root() else {
+        return Err(Error::Store(
+            "iCloud Drive is not available on this platform".into(),
+        ));
+    };
+    match std::fs::metadata(&root) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(translate_permission_err(e, &root));
+        }
+        _ => {
+            return Err(Error::Store(format!(
+                "iCloud Drive is not available at {} — sign in to iCloud and enable iCloud Drive in System Settings",
+                root.display()
+            )));
+        }
+    }
+    let dir = root.join(ICLOUD_SUBFOLDER);
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir).map_err(|e| translate_permission_err(e, &dir))?;
+    }
+    Ok(dir)
+}
+
+/// Given `/dir/file`, returns `/dir/.file.icloud` — the placeholder macOS
+/// iCloud Drive leaves behind when Optimize Mac Storage evicts the file.
+pub fn icloud_placeholder_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let lossy = name.to_string_lossy();
+    if lossy.starts_with('.') && lossy.ends_with(".icloud") {
+        return None;
+    }
+    let parent = path.parent()?;
+    let mut placeholder = std::ffi::OsString::from(".");
+    placeholder.push(name);
+    placeholder.push(".icloud");
+    Some(parent.join(placeholder))
+}
+
+/// True when `path` is absent locally but its iCloud Drive `.{name}.icloud`
+/// eviction placeholder exists alongside it.
+pub fn is_evicted_file(path: &Path) -> bool {
+    !path.exists() && icloud_placeholder_path(path).is_some_and(|p| p.is_file())
+}
+
+/// Materialize an evicted iCloud Drive file via `brctl download` on macOS,
+/// waiting briefly (~15s) for the file to appear on disk. Returns a clear,
+/// actionable error if the file remains evicted (or on non-macOS).
+pub fn materialize_icloud_file(path: &Path) -> Result<()> {
+    if path.is_file() || !is_evicted_file(path) {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let started = std::process::Command::new("brctl")
+            .arg("download")
+            .arg(path)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if started {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while std::time::Instant::now() < deadline {
+                if path.is_file() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        if path.is_file() {
+            return Ok(());
+        }
+    }
+    Err(Error::Store(format!(
+        "{} is evicted in iCloud Drive (not downloaded to this Mac) — \
+         open the backup folder in Finder to download it, then try again",
+        path.display()
+    )))
+}
+
 /// Settings keys (in the store) the Studio and panel read.
 pub const KEY_LAST_TS: &str = "last_backup_ts";
 pub const KEY_LAST_DIR: &str = "last_backup_dir";
@@ -60,6 +257,155 @@ pub const KEY_LAST_CURSOR: &str = "last_backup_cursor";
 pub const KEY_LAST_ERROR: &str = "last_backup_error";
 /// When the schedule last found nothing new to back up.
 pub const KEY_LAST_CHECK_TS: &str = "last_backup_check_ts";
+
+/// Scoped settings key for a specific backup destination (`<base_key>:export_dir`
+/// or `<base_key>:icloud`), keeping independent incremental chains when switching
+/// destinations.
+pub fn dest_setting_key(base_key: &str, dest: BackupDestination) -> String {
+    format!("{base_key}:{}", dest.as_str())
+}
+
+/// Recorded backup state for the currently active backup destination.
+#[derive(Debug, Clone, Default)]
+pub struct DestinationBackupState {
+    pub last_ts: Option<i64>,
+    pub last_dir: Option<String>,
+    pub last_cursor: Option<BackupCursor>,
+    pub last_check_ts: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+/// Read the backup state for `cfg`'s active destination (`export_dir` or `icloud`),
+/// falling back cleanly to legacy unscoped keys only when they belong to the
+/// active destination's base directory.
+pub async fn destination_state(store: &Store, cfg: &Config) -> DestinationBackupState {
+    let dest = cfg.backup.destination;
+    let base = cfg.backup_base();
+
+    let scoped_dir = store
+        .get_setting(&dest_setting_key(KEY_LAST_DIR, dest))
+        .await
+        .ok()
+        .flatten();
+    let scoped_ts = store
+        .get_setting(&dest_setting_key(KEY_LAST_TS, dest))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<i64>().ok());
+    let scoped_cursor = store
+        .get_setting(&dest_setting_key(KEY_LAST_CURSOR, dest))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str::<BackupCursor>(&v).ok());
+    let scoped_check_ts = store
+        .get_setting(&dest_setting_key(KEY_LAST_CHECK_TS, dest))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<i64>().ok());
+    let scoped_err_raw = store
+        .get_setting(&dest_setting_key(KEY_LAST_ERROR, dest))
+        .await
+        .ok()
+        .flatten();
+
+    let dir_matches_base = |d: &str| {
+        let p = Path::new(d);
+        p.parent().is_some_and(|par| same_dir(par, &base))
+            || (dest == BackupDestination::Icloud && is_icloud_path(p))
+    };
+
+    if let Some(dir) = scoped_dir {
+        if dir_matches_base(&dir) {
+            return DestinationBackupState {
+                last_ts: scoped_ts,
+                last_dir: Some(dir),
+                last_cursor: scoped_cursor,
+                last_check_ts: scoped_check_ts,
+                last_error: scoped_err_raw.filter(|e| !e.is_empty()),
+            };
+        }
+        return DestinationBackupState {
+            last_error: scoped_err_raw.filter(|e| !e.is_empty()),
+            ..Default::default()
+        };
+    }
+
+    // Backwards compatibility for databases written before per-destination keys.
+    let legacy_dir = store.get_setting(KEY_LAST_DIR).await.ok().flatten();
+    if let Some(dir) = legacy_dir {
+        if dir_matches_base(&dir) {
+            let last_ts = store
+                .get_setting(KEY_LAST_TS)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<i64>().ok());
+            let last_cursor = store
+                .get_setting(KEY_LAST_CURSOR)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str::<BackupCursor>(&v).ok());
+            let last_check_ts = store
+                .get_setting(KEY_LAST_CHECK_TS)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<i64>().ok());
+            let last_error = match scoped_err_raw {
+                Some(e) => (!e.is_empty()).then_some(e),
+                None => store
+                    .get_setting(KEY_LAST_ERROR)
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|e| !e.is_empty()),
+            };
+            return DestinationBackupState {
+                last_ts,
+                last_dir: Some(dir),
+                last_cursor,
+                last_check_ts,
+                last_error,
+            };
+        }
+    }
+
+    let last_error = match scoped_err_raw {
+        Some(e) => (!e.is_empty()).then_some(e),
+        None if dest == BackupDestination::ExportDir => store
+            .get_setting(KEY_LAST_ERROR)
+            .await
+            .ok()
+            .flatten()
+            .filter(|e| !e.is_empty()),
+        None => None,
+    };
+    DestinationBackupState {
+        last_error,
+        ..Default::default()
+    }
+}
+
+fn resolve_dest_scope(
+    cfg: &Config,
+    out: Option<&Path>,
+    base: &Path,
+) -> Option<BackupDestination> {
+    if out.is_none() {
+        return Some(cfg.backup.destination);
+    }
+    if is_icloud_path(base) {
+        return Some(BackupDestination::Icloud);
+    }
+    if same_dir(base, &cfg.export_base()) {
+        return Some(BackupDestination::ExportDir);
+    }
+    None
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -147,16 +493,43 @@ impl Drop for RunGuard {
 #[cfg(test)]
 pub(crate) static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// RAII guard for overriding `SAFFEV_ICLOUD_DRIVE_ROOT` in tests.
+/// Callers must hold [`TEST_SERIAL`] while this guard is alive.
+#[cfg(test)]
+pub(crate) struct IcloudEnvGuard {
+    prev: Option<std::ffi::OsString>,
+}
+
+#[cfg(test)]
+impl IcloudEnvGuard {
+    pub(crate) fn set(path: &Path) -> Self {
+        let prev = std::env::var_os(ICLOUD_DRIVE_ROOT_ENV);
+        std::env::set_var(ICLOUD_DRIVE_ROOT_ENV, path);
+        Self { prev }
+    }
+}
+
+#[cfg(test)]
+impl Drop for IcloudEnvGuard {
+    fn drop(&mut self) {
+        match &self.prev {
+            Some(v) => std::env::set_var(ICLOUD_DRIVE_ROOT_ENV, v),
+            None => std::env::remove_var(ICLOUD_DRIVE_ROOT_ENV),
+        }
+    }
+}
+
 /// Is a backup running in this process right now?
 pub fn is_running() -> bool {
     RUNNING.load(Ordering::Acquire)
 }
 
-/// Back up the store into `out` (default: the export destination).
+/// Back up the store into `out` (default: the configured backup destination).
 ///
-/// Records the result in the store's settings (`last_backup_*`) so the Studio
-/// and panel can say "backed up · 3h ago" and offer another backup only when
-/// something changed. A failure is recorded as `last_backup_error`.
+/// Records the result in the store's settings (`last_backup_*` plus per-destination
+/// scoped keys) so the Studio and panel can say "backed up · 3h ago" and offer
+/// another backup only when something changed. A failure is recorded as
+/// `last_backup_error`.
 pub async fn run(
     store: &Store,
     cfg: &Config,
@@ -164,16 +537,35 @@ pub async fn run(
     req: Request,
 ) -> Result<Outcome> {
     let _guard = RunGuard::acquire()?;
-    let result = run_locked(store, cfg, out, req).await;
+    let base = out.clone().unwrap_or_else(|| cfg.backup_base());
+    let dest_scope = resolve_dest_scope(cfg, out.as_deref(), &base);
+    let result = run_locked(store, cfg, out, base, dest_scope, req).await;
     match &result {
-        Ok(_) => store.enqueue(WriteOp::Setting {
-            key: KEY_LAST_ERROR.into(),
-            value: String::new(),
-        }),
-        Err(e) => store.enqueue(WriteOp::Setting {
-            key: KEY_LAST_ERROR.into(),
-            value: e.to_string(),
-        }),
+        Ok(_) => {
+            store.enqueue(WriteOp::Setting {
+                key: KEY_LAST_ERROR.into(),
+                value: String::new(),
+            });
+            if let Some(d) = dest_scope {
+                store.enqueue(WriteOp::Setting {
+                    key: dest_setting_key(KEY_LAST_ERROR, d),
+                    value: String::new(),
+                });
+            }
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            store.enqueue(WriteOp::Setting {
+                key: KEY_LAST_ERROR.into(),
+                value: msg.clone(),
+            });
+            if let Some(d) = dest_scope {
+                store.enqueue(WriteOp::Setting {
+                    key: dest_setting_key(KEY_LAST_ERROR, d),
+                    value: msg,
+                });
+            }
+        }
     }
     let _ = store.flush().await;
     result
@@ -183,21 +575,39 @@ async fn run_locked(
     store: &Store,
     cfg: &Config,
     out: Option<PathBuf>,
+    base: PathBuf,
+    dest_scope: Option<BackupDestination>,
     req: Request,
 ) -> Result<Outcome> {
-    let base = out.unwrap_or_else(|| cfg.export_base());
+    let use_icloud_dest = out.is_none() && cfg.backup.destination == BackupDestination::Icloud;
     let current_schema = crate::store::schema::target_version();
     let last_dir = match req {
         Request::Full => None,
-        Request::Auto => store.get_setting(KEY_LAST_DIR).await.ok().flatten(),
+        Request::Auto => {
+            let scoped = match dest_scope {
+                Some(d) => store
+                    .get_setting(&dest_setting_key(KEY_LAST_DIR, d))
+                    .await
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
+            match scoped {
+                Some(d) => Some(d),
+                None => store.get_setting(KEY_LAST_DIR).await.ok().flatten(),
+            }
+        }
     };
     let full_every = cfg.backup.full_every;
 
     // Destination mount checks and chain validation can hit slow USB/SMB/NAS
-    // volumes; keep all synchronous filesystem I/O off the Tokio worker pool.
+    // or iCloud Drive volumes; keep all synchronous filesystem I/O off the Tokio
+    // worker pool.
     let base_for_check = base.clone();
     let mut previous = tokio::task::spawn_blocking(move || -> Result<Option<(PathBuf, Manifest)>> {
-        if !base_for_check.is_dir() {
+        if use_icloud_dest {
+            ensure_icloud_backup_dir()?;
+        } else if !base_for_check.is_dir() {
             return Err(Error::Store(format!(
                 "the backup destination {} is not available (a missing folder or an unplugged drive) — \
                  nothing was written",
@@ -219,6 +629,12 @@ async fn run_locked(
                 key: KEY_LAST_CHECK_TS.into(),
                 value: now.to_string(),
             });
+            if let Some(d) = dest_scope {
+                store.enqueue(WriteOp::Setting {
+                    key: dest_setting_key(KEY_LAST_CHECK_TS, d),
+                    value: now.to_string(),
+                });
+            }
             return Ok(Outcome::Unchanged { dir: dir.clone() });
         }
         // If retention emptied a table and SQLite reset MAX(rowid), an
@@ -276,25 +692,43 @@ async fn run_locked(
     tokio::task::spawn_blocking(move || -> Result<()> {
         if let Err(e) = std::fs::rename(&staging_for_rename, &final_for_rename) {
             let _ = std::fs::remove_dir_all(&staging_for_rename);
-            return Err(Error::Io(e));
+            return Err(translate_permission_err(e, &final_for_rename));
         }
         Ok(())
     })
     .await
     .map_err(|e| Error::Store(format!("backup finalize task failed: {e}")))??;
 
+    let created_str = manifest.created_ms.to_string();
+    let final_dir_str = final_dir.to_string_lossy().to_string();
+    let cursor_str = serde_json::to_string(&manifest.cursor).unwrap_or_default();
+
     store.enqueue(WriteOp::Setting {
         key: KEY_LAST_TS.into(),
-        value: manifest.created_ms.to_string(),
+        value: created_str.clone(),
     });
     store.enqueue(WriteOp::Setting {
         key: KEY_LAST_DIR.into(),
-        value: final_dir.to_string_lossy().to_string(),
+        value: final_dir_str.clone(),
     });
     store.enqueue(WriteOp::Setting {
         key: KEY_LAST_CURSOR.into(),
-        value: serde_json::to_string(&manifest.cursor).unwrap_or_default(),
+        value: cursor_str.clone(),
     });
+    if let Some(d) = dest_scope {
+        store.enqueue(WriteOp::Setting {
+            key: dest_setting_key(KEY_LAST_TS, d),
+            value: created_str,
+        });
+        store.enqueue(WriteOp::Setting {
+            key: dest_setting_key(KEY_LAST_DIR, d),
+            value: final_dir_str,
+        });
+        store.enqueue(WriteOp::Setting {
+            key: dest_setting_key(KEY_LAST_CURSOR, d),
+            value: cursor_str,
+        });
+    }
 
     let pruned = if manifest.kind == Kind::Full && cfg.backup.keep_chains > 0 {
         let keep = cfg.backup.keep_chains as usize;
@@ -366,12 +800,16 @@ async fn build_link(
         };
         let json =
             serde_json::to_vec_pretty(&manifest).map_err(|e| Error::Store(e.to_string()))?;
-        std::fs::write(staging_owned.join(MANIFEST_FILE), json).map_err(Error::Io)?;
+        let manifest_path = staging_owned.join(MANIFEST_FILE);
+        std::fs::write(&manifest_path, json)
+            .map_err(|e| translate_permission_err(e, &manifest_path))?;
+        let is_icloud = is_icloud_path(&staging_owned);
+        let readme_path = staging_owned.join("README.md");
         std::fs::write(
-            staging_owned.join("README.md"),
-            readme(&manifest, cfg_copied, &cfg_data_dir),
+            &readme_path,
+            readme(&manifest, cfg_copied, &cfg_data_dir, is_icloud),
         )
-        .map_err(Error::Io)?;
+        .map_err(|e| translate_permission_err(e, &readme_path))?;
         Ok(manifest)
     })
     .await
@@ -380,7 +818,10 @@ async fn build_link(
 
 /// Reserve a unique folder name: returns `(staging, final)`. The staging
 /// folder is created exclusively, so two concurrent backups never share one.
+/// When writing into iCloud Drive, uses a `.nosync` suffix so macOS `bird` /
+/// File Provider skips half-written SQLCipher files until the atomic rename.
 fn reserve(base: &Path, name: &str) -> Result<(PathBuf, PathBuf)> {
+    let icloud = is_icloud_path(base);
     for n in 1..1000 {
         let candidate = if n == 1 {
             name.to_string()
@@ -388,14 +829,19 @@ fn reserve(base: &Path, name: &str) -> Result<(PathBuf, PathBuf)> {
             format!("{name}-{n}")
         };
         let final_dir = base.join(&candidate);
-        if final_dir.exists() {
+        if final_dir.exists() || is_evicted_file(&final_dir) {
             continue;
         }
-        let staging = base.join(format!(".{candidate}.partial"));
+        let staging_name = if icloud {
+            format!(".{candidate}.partial.nosync")
+        } else {
+            format!(".{candidate}.partial")
+        };
+        let staging = base.join(staging_name);
         match std::fs::create_dir(&staging) {
             Ok(()) => return Ok((staging, final_dir)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(Error::Io(e)),
+            Err(e) => return Err(translate_permission_err(e, &staging)),
         }
     }
     Err(Error::Store(format!(
@@ -410,8 +856,18 @@ pub fn read_manifest(dir: &Path) -> Option<Manifest> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Read a folder's manifest, materializing it first if evicted in iCloud Drive.
+fn read_manifest_materializing(dir: &Path) -> Result<Option<Manifest>> {
+    let mf = dir.join(MANIFEST_FILE);
+    if is_evicted_file(&mf) {
+        materialize_icloud_file(&mf)?;
+    }
+    Ok(read_manifest(dir))
+}
+
 /// The previous backup, if a new incremental link can build on it: it lives
-/// in `base`, its chain is complete on disk, its schema matches this binary,
+/// in `base`, its chain is complete (accepting evicted `.icloud` ancestor DB
+/// placeholders without force-downloading them), its schema matches this binary,
 /// and the chain has room for another link.
 fn usable_parent(
     dir: &Path,
@@ -422,18 +878,21 @@ fn usable_parent(
     if !same_dir(dir.parent()?, base) {
         return None;
     }
-    let m = read_manifest(dir)?;
+    let m = read_manifest_materializing(dir).ok()??;
     if m.schema != schema || m.depth >= full_every {
         return None;
     }
-    resolve_chain(dir).ok()?;
+    walk_chain(dir, false).ok()?;
     Some((dir.to_path_buf(), m))
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
-        _ => a == b,
+        _ => false,
     }
 }
 
@@ -457,11 +916,21 @@ fn validate_single_component(name: &str, label: &str) -> Result<()> {
 /// The files to replay for the backup in `dir`: the full copy, then every
 /// delta after it, oldest first. A folder without a manifest is a backup from
 /// before chains existed — a plain full copy.
+///
+/// Materializes any evicted iCloud Drive `manifest.json` or database files
+/// before returning (or fails cleanly with an explicit iCloud eviction error).
 pub fn resolve_chain(dir: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
+    walk_chain(dir, true)
+}
+
+fn walk_chain(dir: &Path, materialize_dbs: bool) -> Result<(PathBuf, Vec<PathBuf>)> {
     const MAX_CHAIN_DEPTH: usize = 1024;
-    let Some(mut m) = read_manifest(dir) else {
+    let Some(mut m) = read_manifest_materializing(dir)? else {
         let db = dir.join(FULL_DB_FILE);
-        if db.is_file() {
+        if materialize_dbs && is_evicted_file(&db) {
+            materialize_icloud_file(&db)?;
+        }
+        if db.is_file() || (!materialize_dbs && is_evicted_file(&db)) {
             return Ok((db, Vec::new()));
         }
         return Err(Error::Store(format!(
@@ -486,7 +955,17 @@ pub fn resolve_chain(dir: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
         }
         validate_single_component(&m.db_file, "db_file")?;
         let db = cur.join(&m.db_file);
-        if !db.is_file() {
+        if materialize_dbs {
+            if is_evicted_file(&db) {
+                materialize_icloud_file(&db)?;
+            }
+            if !db.is_file() {
+                return Err(Error::Store(format!(
+                    "{} is missing from the backup chain",
+                    db.display()
+                )));
+            }
+        } else if !db.is_file() && !is_evicted_file(&db) {
             return Err(Error::Store(format!(
                 "{} is missing from the backup chain",
                 db.display()
@@ -512,7 +991,7 @@ pub fn resolve_chain(dir: &Path) -> Result<(PathBuf, Vec<PathBuf>)> {
                     .parent()
                     .map(|p| p.join(&parent))
                     .ok_or_else(|| Error::Store("backup folder has no parent".into()))?;
-                m = read_manifest(&parent_dir).ok_or_else(|| {
+                m = read_manifest_materializing(&parent_dir)?.ok_or_else(|| {
                     Error::Store(format!(
                         "{} (needed by {}) is missing or unreadable",
                         parent_dir.display(),
@@ -562,9 +1041,10 @@ fn prune(base: &Path, keep: usize, current: &Path) -> Vec<PathBuf> {
         })
         .filter_map(|p| read_manifest(&p).map(|m| (p, m)))
         .collect();
-    // Group each link under its chain's full backup.
+    // Group each link under its chain's full backup (without force-downloading
+    // evicted iCloud files just to prune old chains).
     let root_of = |dir: &Path| -> Option<PathBuf> {
-        let (full, _) = resolve_chain(dir).ok()?;
+        let (full, _) = walk_chain(dir, false).ok()?;
         full.parent().map(Path::to_path_buf)
     };
     let mut roots: Vec<(PathBuf, i64)> = links
@@ -597,7 +1077,7 @@ fn prune(base: &Path, keep: usize, current: &Path) -> Vec<PathBuf> {
     removed
 }
 
-fn readme(m: &Manifest, cfg_copied: bool, data_dir: &Path) -> String {
+fn readme(m: &Manifest, cfg_copied: bool, data_dir: &Path, is_icloud: bool) -> String {
     let created = time::OffsetDateTime::from_unix_timestamp(m.created_ms / 1000)
         .ok()
         .and_then(|t| {
@@ -623,6 +1103,19 @@ fn readme(m: &Manifest, cfg_copied: bool, data_dir: &Path) -> String {
     } else {
         "- (no config file existed at backup time — defaults were in use)\n"
     };
+    let icloud_section = if is_icloud {
+        "\n## iCloud Drive sync\n\n\
+         This folder syncs automatically via iCloud Drive. Every database file is\n\
+         SQLCipher-encrypted locally before iCloud uploads it — iCloud only stores\n\
+         ciphertext.\n\n\
+         Your encryption key stays in this Mac's Keychain and is NOT synced here.\n\
+         Save a copy before you need to restore on another Mac:\n\n\
+         \x20 `security find-generic-password -s saffev -a db-key -w`\n\n\
+         If macOS offloads older files (Optimize Mac Storage), download this folder\n\
+         in Finder before running `saffev restore`.\n"
+    } else {
+        ""
+    };
     format!(
         "# Saffev backup — {created}\n\n\
          Created by Saffev v{version}, schema v{schema}. Contents:\n\n\
@@ -630,7 +1123,8 @@ fn readme(m: &Manifest, cfg_copied: bool, data_dir: &Path) -> String {
          - `manifest.json` — what this folder covers and which folder came before it.\n\
          {config_line}\n\
          Every database file here is SQLCipher-encrypted with the SAME key as the\n\
-         source machine, and is useless without it.\n\n\
+         source machine, and is useless without it.\n\
+         {icloud_section}\n\
          ## The key — read this before you need it\n\n\
          The database key is deliberately NOT in this folder (a backup that\n\
          carries its own key is not encrypted in any meaningful sense). To\n\
@@ -1078,5 +1572,209 @@ mod tests {
             Kind::Full,
             "regressed cursor must start a fresh full chain instead of writing an empty delta"
         );
+    }
+
+    #[test]
+    fn icloud_status_and_ensure_dir_never_fabricates_missing_root() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp =
+            std::env::temp_dir().join(format!("saffev-icloud-status-{}", uuid::Uuid::new_v4()));
+        let missing_root = tmp.join("CloudDocs");
+        let _env = IcloudEnvGuard::set(&missing_root);
+
+        let st = icloud_status();
+        assert!(!st.available, "missing root is not available");
+        assert_eq!(st.root_path.as_deref(), Some(missing_root.as_path()));
+        assert_eq!(
+            st.backup_dir.as_deref(),
+            Some(missing_root.join(ICLOUD_SUBFOLDER).as_path())
+        );
+        assert!(st.reason.is_some(), "missing root explains why");
+
+        let err = ensure_icloud_backup_dir().unwrap_err();
+        assert!(err.to_string().contains("not available"), "{err}");
+        assert!(
+            !missing_root.exists(),
+            "must never fabricate missing iCloud Drive root"
+        );
+
+        // Once the root exists, status flips available and ensure creates `Saffev`.
+        std::fs::create_dir_all(&missing_root).unwrap();
+        let st2 = icloud_status();
+        assert!(st2.available);
+        assert!(st2.reason.is_none());
+        let ensured = ensure_icloud_backup_dir().unwrap();
+        assert_eq!(ensured, missing_root.join(ICLOUD_SUBFOLDER));
+        assert!(ensured.is_dir());
+        assert!(is_icloud_path(&ensured));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn icloud_nosync_staging_and_readme_note() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut f = fixture().await;
+        let icloud_root = f.root.join("CloudDocs");
+        std::fs::create_dir_all(&icloud_root).unwrap();
+        let _env = IcloudEnvGuard::set(&icloud_root);
+
+        // Verify `.nosync` staging suffix on iCloud vs plain `.partial` on local folder.
+        let icloud_sub = ensure_icloud_backup_dir().unwrap();
+        let (ic_staging, _) = reserve(&icloud_sub, "Saffev-Backup-test").unwrap();
+        assert!(
+            ic_staging
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(".partial.nosync"),
+            "iCloud staging must end with .partial.nosync: {}",
+            ic_staging.display()
+        );
+        let _ = std::fs::remove_dir_all(&ic_staging);
+
+        let (local_staging, _) = reserve(&f.dest, "Saffev-Backup-test").unwrap();
+        assert!(
+            local_staging
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(".partial"),
+            "local staging keeps .partial: {}",
+            local_staging.display()
+        );
+        let _ = std::fs::remove_dir_all(&local_staging);
+
+        // Run an actual backup with destination = Icloud.
+        f.cfg.backup.destination = BackupDestination::Icloud;
+        f.store.enqueue(WriteOp::Request(request("ic-1", 1_000)));
+        f.store.flush().await.unwrap();
+        let (dir, m) = written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(m.kind, Kind::Full);
+        assert_eq!(dir.parent(), Some(icloud_sub.as_path()));
+        let readme_text = std::fs::read_to_string(dir.join("README.md")).unwrap();
+        assert!(
+            readme_text.contains("iCloud Drive"),
+            "iCloud backup README should explain iCloud Drive sync"
+        );
+        assert!(
+            readme_text.contains("security find-generic-password -s saffev -a db-key -w"),
+            "iCloud backup README should remind user how to export key"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&icloud_sub)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.ends_with(".partial") || n.ends_with(".nosync")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "no staging folders left behind");
+    }
+
+    #[tokio::test]
+    async fn evicted_icloud_ancestor_db_allows_incremental_but_blocks_restore() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut f = fixture().await;
+        let icloud_root = f.root.join("CloudDocs");
+        std::fs::create_dir_all(&icloud_root).unwrap();
+        let _env = IcloudEnvGuard::set(&icloud_root);
+        f.cfg.backup.destination = BackupDestination::Icloud;
+
+        f.store.enqueue(WriteOp::Request(request("ev-1", 1_000)));
+        f.store.flush().await.unwrap();
+        let (full_dir, full_m) =
+            written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(full_m.kind, Kind::Full);
+
+        // Simulate macOS Optimize Mac Storage evicting full_dir/saffev.db.
+        let full_db = full_dir.join(FULL_DB_FILE);
+        let stashed_db = f.root.join("stashed-saffev.db");
+        std::fs::rename(&full_db, &stashed_db).unwrap();
+        let placeholder = icloud_placeholder_path(&full_db).unwrap();
+        std::fs::write(&placeholder, b"bplist-evicted-placeholder").unwrap();
+        assert!(is_evicted_file(&full_db));
+
+        // Incremental backup MUST succeed without downloading the evicted ancestor DB.
+        f.store.enqueue(WriteOp::Request(request("ev-2", 2_000)));
+        f.store.flush().await.unwrap();
+        let (incr_dir, incr_m) =
+            written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(
+            incr_m.kind,
+            Kind::Incremental,
+            "evicted ancestor DB must keep incremental chain intact"
+        );
+        assert_eq!(incr_m.depth, 1);
+        assert_eq!(
+            incr_m.parent.as_deref(),
+            full_dir.file_name().and_then(|n| n.to_str())
+        );
+
+        // Restore (via resolve_chain) MUST fail with an explicit eviction error while evicted.
+        let target = f.root.join("restored").join("saffev.db");
+        let err = restore(&incr_dir, &target).unwrap_err();
+        assert!(
+            err.to_string().contains("evicted in iCloud Drive"),
+            "expected explicit eviction error, got: {err}"
+        );
+
+        // Once the file is downloaded back, restore succeeds cleanly.
+        std::fs::remove_file(&placeholder).unwrap();
+        std::fs::rename(&stashed_db, &full_db).unwrap();
+        let stats = restore(&incr_dir, &target).unwrap();
+        assert_eq!(stats.deltas_applied, 1);
+    }
+
+    #[tokio::test]
+    async fn switching_destinations_preserves_independent_chains() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut f = fixture().await;
+        let icloud_root = f.root.join("CloudDocs");
+        std::fs::create_dir_all(&icloud_root).unwrap();
+        let _env = IcloudEnvGuard::set(&icloud_root);
+
+        // 1. Back up to local ExportDir (full).
+        f.store.enqueue(WriteOp::Request(request("sw-1", 1_000)));
+        f.store.flush().await.unwrap();
+        let (local_full, m1) = written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(m1.kind, Kind::Full);
+        assert_eq!(local_full.parent(), Some(f.dest.as_path()));
+
+        // 2. Switch to iCloud — fresh destination has no prior backup state.
+        f.cfg.backup.destination = BackupDestination::Icloud;
+        let ic_state_before = destination_state(&f.store, &f.cfg).await;
+        assert!(ic_state_before.last_dir.is_none());
+        assert!(ic_state_before.last_ts.is_none());
+
+        let (ic_full, m2) = written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(m2.kind, Kind::Full);
+        assert!(is_icloud_path(&ic_full));
+
+        f.store.enqueue(WriteOp::Request(request("sw-2", 2_000)));
+        f.store.flush().await.unwrap();
+        let (ic_incr, m3) = written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(m3.kind, Kind::Incremental);
+        assert_eq!(
+            m3.parent.as_deref(),
+            ic_full.file_name().and_then(|n| n.to_str())
+        );
+        assert!(is_icloud_path(&ic_incr));
+
+        // 3. Switch back to ExportDir — its chain is preserved and continues incrementally!
+        f.cfg.backup.destination = BackupDestination::ExportDir;
+        let local_state = destination_state(&f.store, &f.cfg).await;
+        assert_eq!(
+            local_state.last_dir.as_deref(),
+            Some(local_full.to_string_lossy().as_ref())
+        );
+        let (local_incr, m4) = written(run(&f.store, &f.cfg, None, Request::Auto).await.unwrap());
+        assert_eq!(m4.kind, Kind::Incremental);
+        assert_eq!(m4.depth, 1);
+        assert_eq!(
+            m4.parent.as_deref(),
+            local_full.file_name().and_then(|n| n.to_str())
+        );
+        assert_eq!(local_incr.parent(), Some(f.dest.as_path()));
     }
 }
