@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.10.0
+
+**iCloud Drive backups, a redesigned Studio and menu-bar panel, and a new mark.**
+
+### iCloud Drive Backups
+- **First-class iCloud Drive destination.** Switch backups between a local/external folder and `iCloud Drive › Saffev` from the menu-bar **Keep** tab, menu-bar Settings, Studio **Settings → Preservation**, `saffev.toml` (`[backup] destination = "icloud"`), or the CLI (`saffev backup --icloud`), without losing your saved `export_dir`.
+- **iCloud-safe staging and eviction resilience.** Stages backups in `.partial.nosync` folders so macOS `bird`/File Provider never syncs half-written SQLCipher files before atomic rename, allows incremental links when older chain snapshots are evicted (`.icloud` placeholders), and hydrates evicted files via `brctl download` (or gives clear Finder guidance) on `saffev restore`.
+- **Per-destination chains & zero-knowledge recovery guidance.** Tracks backup chain state independently per destination, encrypts locally with SQLCipher before iCloud uploads a byte, surfaces actionable macOS Files & Folders TCC guidance on permission errors, and adds one-click copy of the macOS Keychain recovery key command.
+
+### Studio Redesign
+- **Refined charts and analytics.** Redrawn at real container width with whole-number axes, 11px system labels, readable time labels, interactive hover guides with exact values, count columns, share bars in place of donuts, and quiet empty states.
+- **Cleaner layout across every view.** Unified Live **Status** panel (exposure, engine, privacy, masking switch); segmented source filter and day headings in **Timeline**; **Activity** beside an **At a glance** panel in **Analytics**; ranked Screen Time–style breakdown in **Agents → Privacy**; page descriptions tucked behind an info button; Apple-native palette, tokens, and Title Case labels.
+
+### macOS Menu-Bar Panel & Brand
+- **Liquid Glass menu-bar panel.** Redesigned light and dark panel backed by macOS Liquid Glass (with vibrancy fallback via `window-vibrancy`) and the brand teal accent.
+- **New moth mark.** Updated identity shared across Studio (`brand-mark.svg` / `brand.css`), favicon, macOS app icon, and menu-bar status glyph.
+
 ## v0.9.1
 
 **Hardened, faster, and cleaner end-to-end.**
